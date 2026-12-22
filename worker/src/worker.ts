@@ -1,6 +1,6 @@
-// npm run worker: takes reels from the queue of the web app and makes them on this computer, one after the other.
+// npm run worker: takes reels from the queue of the web app, on this computer or online, and makes them here, one after the other.
 import { createClient } from "@supabase/supabase-js";
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { closeSync, createWriteStream, existsSync, openAsBlob, openSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -8,9 +8,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { percent, STEPS, type Reel, type Step } from "../../shared/reels.ts";
+import { AI_KEYS } from "../../shared/settings.ts";
 import { openStorage } from "../../shared/storage.ts";
 import { saveJson } from "./assets.ts";
-import { AI_KEYS, endJob, settingsFor, TMP, type Order, type Report } from "./job.ts";
+import { endJob, settingsFor, TMP, type Order, type Report } from "./job.ts";
 import { writeWords } from "./language.ts";
 import { explain, Plain, type Cost } from "./plain.ts";
 import type { State } from "./reel.ts";
@@ -231,16 +232,29 @@ async function tidy() {
   }
 }
 
-let stopping = false, current: AbortController | null = null, working: Promise<void> | null = null;
+/** When stopping began, 0 = not stopping. */
+let stopping = 0, current: AbortController | null = null, working: Promise<void> | null = null;
 async function goodbye() {
-  if (stopping) process.exit(1);
-  stopping = true;
+  // "npm run" passes Ctrl+C on, so the same one arrives twice. Only a later one means "at once".
+  if (stopping) { if (Date.now() - stopping > 1000) process.exit(1); return; }
+  stopping = Date.now();
   console.log("\nThe editor is stopping ...");
   current?.abort(new Stopped());
   await working?.catch(() => {});
   // Not seen for a long time = offline at once, not only after a while.
   await Promise.race([db.from("worker_status").update({ last_seen_at: new Date(0) }).eq("id", "editor"), wait(3000)]);
   process.exit(0);
+}
+
+/**
+ * Keeps a Mac awake until this program ends. The screen may go dark, but closing the lid still sends a laptop to sleep.
+ * "npm run worker" asks for it. A server does not fall asleep, so there is nothing to do on other systems.
+ */
+function stayAwake() {
+  if (process.platform !== "darwin") return;
+  spawn("caffeinate", ["-i", "-s", "-w", String(process.pid)], { stdio: "ignore" })
+    .on("spawn", () => console.log("This Mac stays awake until you stop the editor. Keep the lid open and the charger connected."))
+    .on("error", (e) => console.log(`This Mac could not be kept awake (${e.message}). While it sleeps, reels wait.`));
 }
 
 async function main() {
@@ -250,10 +264,16 @@ async function main() {
   if (process.env.MOCK_AI !== "true") for (const k of AI_KEYS) if (!process.env[k]) throw new Error(`${k} is missing in .env.local. Or set MOCK_AI=true to try without costs.`);
   await ask("save the daily limit", () => db.from("settings").update({ daily_reel_limit: limit }).eq("id", true).select("id"));
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => void goodbye());
+  // After the window was closed nobody can read the messages any more. That must not cut the goodbye short.
+  for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
 
   await sweep();
+  // The same 45 seconds as in the database. An editor that was stopped properly is not found.
+  const others = await ask("look for another editor", () => db.from("worker_status").select("id").gt("last_seen_at", new Date(Date.now() - 45_000).toISOString()));
+  if (others.length) console.log('Another editor was online a moment ago. If "npm run dev" or "npm run worker" still runs in another window, stop it there with Ctrl+C. Two editors share the reels, and one with MOCK_AI=true gives them sample captions.');
   await ask("say hello", () => db.rpc("beat"));
   console.log(`The editor is online${process.env.MOCK_AI === "true" ? " with SAMPLE answers (MOCK_AI=true): nothing is paid, captions are sample words" : ""}. At most ${limit} new reels a day for each user. Ctrl+C stops it.`);
+  if (process.argv.includes("--awake")) stayAwake();
   setInterval(() => void db.rpc("beat").then(() => {}, () => {}), 15_000);
 
   let cleaned = 0, connected = true;

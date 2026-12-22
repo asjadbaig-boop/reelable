@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { LIMITS } from "../../shared/reels.ts";
+import { AI_KEYS } from "../../shared/settings.ts";
 import type { Edit } from "../../shared/plan.ts";
 import { probe } from "./ffmpeg.ts";
 import { creditFor } from "./music.ts";
@@ -16,7 +17,6 @@ import { beforeVideo, readyPicture, thumbnail } from "./web-files.ts";
 export type Order = { job: "full" | "rerender"; dir: string; language: "odia" | "hindi"; music: boolean };
 export type Report = { step: Parameters<NonNullable<Listener["step"]>> } | { paid: Cost } | { done: { notes: string[]; credit: string; seconds: number } } | { failed: ReturnType<typeof explain> };
 
-export const AI_KEYS = ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"];
 /** The settings a job may see: never the keys of the database and the bucket, and for corrections no AI key either, so a paid call is impossible. */
 export const settingsFor = (job: Order["job"], env: NodeJS.ProcessEnv) =>
   Object.fromEntries(Object.entries(env).filter(([k]) => !/SUPABASE|^R2_/.test(k) && !(job === "rerender" && AI_KEYS.includes(k))));

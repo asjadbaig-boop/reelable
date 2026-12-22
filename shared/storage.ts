@@ -1,6 +1,7 @@
 // Files in the private Cloudflare R2 bucket. Used by the web app (server side only) and by the worker.
 // The keys never leave the server: a browser only gets links that work for one file and a limited time.
 import { AwsClient } from "aws4fetch";
+import { R2_NAMES } from "./settings.ts";
 
 /** Large files travel in parts of this size, so a lost connection repeats one part and not the whole file. R2 wants at least 5 MiB. */
 export const PART_BYTES = 8 * 1024 * 1024;
@@ -8,7 +9,6 @@ export const partsOf = (bytes: number) => Math.max(1, Math.ceil(bytes / PART_BYT
 
 export type StoredPart = { n: number; etag: string; bytes: number };
 export type Storage = ReturnType<typeof openStorage>;
-export const R2_NAMES = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const unescape = (s: string) => s.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -22,7 +22,7 @@ export class StorageError extends Error {
 }
 
 export function openStorage(env: Record<string, string | undefined> = process.env) {
-  for (const n of R2_NAMES) if (!env[n]) throw new Error(`${n} is missing in .env.local.`);
+  for (const n of R2_NAMES) if (!env[n]) throw new Error(`${n} is missing in the settings.`);
   const base = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}`;
   const client = new AwsClient({ accessKeyId: env.R2_ACCESS_KEY_ID!, secretAccessKey: env.R2_SECRET_ACCESS_KEY!, service: "s3", region: "auto", retries: 0 });
   const address = (key: string, query: Record<string, string> = {}) => {

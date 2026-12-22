@@ -4,16 +4,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { R2_NAMES } from "../shared/storage.ts";
+import { WEB_NAMES } from "../shared/settings.ts";
 
 const root = path.join(import.meta.dirname, ".."), file = path.join(root, ".env.local"), port = process.env.PORT || "3000";
 const stop = (text: string): never => { console.error(`\n${text}`); process.exit(1); };
 if (!existsSync(file)) stop("There is no .env.local yet. Copy .env.example to .env.local and fill it in.");
 const saved: Record<string, string | undefined> = parseEnv(readFileSync(file, "utf8"));
 
-/** The web app gets only what it needs. It never sees the secret key of the database or the AI keys. The same list goes into Vercel later. */
-const WEB = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", ...R2_NAMES];
-const web = Object.fromEntries(WEB.map((n) => [n, process.env[n] ?? saved[n]])), missing = WEB.filter((n) => !web[n]);
+// The web app gets only what it needs, the same as in Vercel. It never sees the secret key of the database or the AI keys.
+const web = Object.fromEntries(WEB_NAMES.map((n) => [n, process.env[n] ?? saved[n]])), missing = WEB_NAMES.filter((n) => !web[n]);
 if (missing.length) stop(`Missing in .env.local: ${missing.join(", ")}`);
 await new Promise<void>((ok) => { const s = createServer().once("error", () => stop(`Port ${port} is used by another program. Is the app already running in another window? Close it there first.`)).listen(Number(port), () => s.close(() => ok())); });
 

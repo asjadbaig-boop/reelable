@@ -4,15 +4,19 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { openStorage, R2_NAMES } from "../shared/storage.ts";
+import { AI_KEYS, R2_NAMES } from "../shared/settings.ts";
+import { openStorage } from "../shared/storage.ts";
 
 const file = path.join(import.meta.dirname, "../.env.local");
 if (existsSync(file)) process.loadEnvFile(file);
-const env = process.env, AI = ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"], DATA = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"];
-const SITE = env.APP_URL || "http://localhost:3000";
+const env = process.env, DATA = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"];
+const LOCAL = "http://localhost:3000", typed = env.APP_URL?.trim() ?? "";
+/** Also right when it was copied with a page behind it or without https://. */
+const address = typed && (URL.parse(/^https?:/.test(typed) ? typed : `https://${typed}`)?.origin ?? "");
+const LIVE = address === LOCAL ? "" : address;
 
 let wrong = 0;
-const hide = (text: string) => [...AI, ...DATA.slice(1), ...R2_NAMES].reduce((t, n) => env[n] && env[n].length > 8 ? t.replaceAll(env[n], "[hidden]") : t, text);
+const hide = (text: string) => [...AI_KEYS, ...DATA.slice(1), ...R2_NAMES].reduce((t, n) => env[n] && env[n].length > 8 ? t.replaceAll(env[n], "[hidden]") : t, text);
 const say = (good: boolean, what: string, todo = "") => { if (!good) wrong++; console.log(`${good ? "  ok    " : "  TO DO "}${what}${good || !todo ? "" : `\n          ${todo}`}`); return good; };
 /** One check. An unexpected error is a finding too, not the end. */
 const look = async (what: string, todo: string, work: () => Promise<boolean | string>) => {
@@ -22,8 +26,9 @@ const look = async (what: string, todo: string, work: () => Promise<boolean | st
 const get = (url: string, headers: Record<string, string>, more: RequestInit = {}) => fetch(url, { ...more, headers, signal: AbortSignal.timeout(20_000) });
 
 console.log("\nSettings in .env.local");
-for (const n of [...DATA, ...R2_NAMES, ...AI]) if (!env[n]) say(false, `${n} is empty.`);
+for (const n of [...DATA, ...R2_NAMES, ...AI_KEYS]) if (!env[n]) say(false, `${n} is empty.`);
 if (!wrong) say(true, "all values are there");
+if (typed && !address) say(false, "APP_URL is not an address.", "It looks like this: https://your-app.vercel.app");
 if (env.MOCK_AI === "true") console.log("        MOCK_AI is true: reels get sample captions, nothing is paid.");
 
 console.log("\nThis computer");
@@ -57,15 +62,31 @@ if (DATA.every((n) => env[n])) {
 
 console.log("\nCloudflare R2");
 if (R2_NAMES.every((n) => env[n])) {
-  const store = openStorage(), name = `setup-check/${Date.now()}.txt`;
+  const store = openStorage(), name = `setup-check/${Date.now()}.txt`, sites = LIVE ? [LOCAL, LIVE] : [LOCAL];
+  const rule = JSON.stringify([{ AllowedOrigins: sites, AllowedMethods: ["GET", "PUT", "HEAD"], AllowedHeaders: ["Content-Type"], ExposeHeaders: ["ETag", "Content-Length"], MaxAgeSeconds: 3600 }]);
   const works = await look(`the bucket "${env.R2_BUCKET}" can be read and written`, 'Check R2_BUCKET, and that the R2 token has "Object Read & Write" for this bucket.', async () => {
     await store.put(name, new Blob(["hello"]), "text/plain");
     const good = await (await store.read(name)).text() === "hello"; await store.remove(name); return good;
   });
-  if (works) await look(`uploads from ${SITE} are allowed`, "Cloudflare > R2 > your bucket > Settings > CORS Policy: paste the text from PROJECT.md.", async () => {
-    const r = await get(await store.link(name, { method: "PUT" }), { origin: SITE, "access-control-request-method": "PUT", "access-control-request-headers": "content-type" }, { method: "OPTIONS" });
-    return r.ok && [SITE, "*"].includes(r.headers.get("access-control-allow-origin") ?? "");
+  if (works) for (const site of sites) await look(`uploads from ${site} are allowed`, `Cloudflare > R2 > your bucket > Settings > CORS Policy: replace the text there with this line, save, and wait half a minute:\n${rule}`, async () => {
+    const r = await get(await store.link(name, { method: "PUT" }), { origin: site, "access-control-request-method": "PUT", "access-control-request-headers": "content-type" }, { method: "OPTIONS" });
+    return r.ok && [site, "*"].includes(r.headers.get("access-control-allow-origin") ?? "");
   });
+}
+
+if (LIVE) {
+  console.log("\nLive site");
+  let region = "";
+  const there = await look(`${LIVE} shows the login page`, "Take the address under Domains on the page of your project in Vercel. Addresses of single deployments are longer, and only you can open them.", async () => {
+    const r = await get(`${LIVE}/login`, {}, { redirect: "manual" }), page = await r.text();
+    // "bom1::dub1::..." = came in through Mumbai, answered in Dublin.
+    region = r.headers.get("x-vercel-id")?.split("::").at(-2) ?? "";
+    return r.status === 200 && page.includes('type="password"') || Promise.reject(new Error(`it answered ${r.status}${r.ok ? " with another page" : ""}`));
+  });
+  if (there) {
+    if (region) console.log(`        Vercel answers from "${region}".`);
+    await look("nobody gets in without a login", "Do not use the live site until this is solved.", async () => (await get(`${LIVE}/api/reels`, {})).status === 401);
+  }
 }
 
 console.log("\nAI services (free questions only)");
@@ -77,5 +98,5 @@ await answers(`Claude, ${claude}`, "ANTHROPIC_API_KEY", () => get(`https://api.a
 // Without a sound file nothing is written down and nothing is paid. A wrong key is refused before that is noticed.
 await answers("Sarvam", "SARVAM_API_KEY", () => get("https://api.sarvam.ai/speech-to-text", { "api-subscription-key": env.SARVAM_API_KEY! }, { method: "POST", body: new FormData() }), (r) => r.status === 400 || r.status === 422);
 
-console.log(wrong ? `\n${wrong} thing${wrong === 1 ? "" : "s"} to do. Then run npm run check again.\n` : "\nEverything is ready. Start with: npm run dev\n");
+console.log(wrong ? `\n${wrong} thing${wrong === 1 ? "" : "s"} to do. Then run npm run check again.\n` : `\nEverything is ready. Start with: ${LIVE ? "npm run worker (for the live site), or npm run dev (everything on this computer)" : "npm run dev"}\n`);
 process.exit(wrong ? 1 : 0);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Details, endingOf, FULL, percent, RERENDER, STEPS } from "../reels.ts";
+import { EDITOR_ONLY, vercelProblems, WEB_NAMES } from "../settings.ts";
 import { openStorage, PART_BYTES, partsOf, readParts } from "../storage.ts";
 
 const storage = openStorage({ R2_ACCOUNT_ID: "account", R2_ACCESS_KEY_ID: "id", R2_SECRET_ACCESS_KEY: "very-secret", R2_BUCKET: "bucket" });
@@ -45,4 +46,14 @@ test("the progress goes from 0 to 100 without jumping back", () => {
 test("details stay exactly as typed, only spaces at the ends go", () => {
   assert.deepEqual(Details.parse({ businessName: " Asha's ", price: "₹3,000", offer: "Buy 1 Get 1 Free" }), { businessName: "Asha's", phone: "", price: "₹3,000", offer: "Buy 1 Get 1 Free" });
   assert.equal(Details.safeParse({ price: "9".repeat(41) }).success, false);
+});
+
+test("Vercel needs all values of the web app, and never gets a key of the editor", () => {
+  const all = Object.fromEntries(WEB_NAMES.map((n) => [n, "value"]));
+  assert.deepEqual(vercelProblems(all), []);
+  assert.match(vercelProblems({ ...all, R2_BUCKET: " " })[0], /^Missing: R2_BUCKET\. Add it /);
+  for (const n of EDITOR_ONLY) {
+    const [problem, ...more] = vercelProblems({ ...all, [n]: "very-secret" });
+    assert.ok(problem.includes(n)); assert.ok(!problem.includes("very-secret")); assert.equal(more.length, 0); assert.ok(!WEB_NAMES.includes(n));
+  }
 });

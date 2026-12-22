@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { INR_PER_USD } from "../../shared/prices.ts";
 import { Edit, upgradePlan, type Analysis, type Plan } from "../../shared/plan.ts";
+import { AI_KEYS } from "../../shared/settings.ts";
 import { analyse } from "./analyse.ts";
 import { readAssets, readBrand, saveJson } from "./assets.ts";
 import { hash, once } from "./cache.ts";
@@ -76,7 +77,7 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
   const began = Date.now();
   const mock = process.env.MOCK_AI === "true";
   if (!mock) {
-    for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) if (!process.env[k]) throw new Plain(`${k} is missing in .env.local.`);
+    for (const k of AI_KEYS) if (!process.env[k]) throw new Plain(`${k} is missing in .env.local.`);
     geminiSettings();
   }
   const costs: Cost[] = [], cost = (c: Cost) => { costs.push(c); if (c.paidNow) listener?.paid?.(c); };

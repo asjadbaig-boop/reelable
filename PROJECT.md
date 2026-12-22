@@ -1,18 +1,25 @@
 # AI Reel Maker
 
-**Status on 2026-12-23: Phases 0 to 4 are built.** Reels are made in a web app in the browser, or from the command line. Everything runs on this Mac. The web app was tested with the real file store (R2), the real AI services, and a stand-in for Supabase on this Mac. The real Supabase project still needs the settings in section 8. Phase 5 (putting the web app online) starts only after the owner says "go ahead".
+**Status on 2026-12-23: Phases 0 to 4 are built, and the code is ready for Phase 5 (online with Vercel).** Reels are made in a web app in the browser, or from the command line. The web app can run on Vercel or on this Mac. The videos are always made on this Mac. Still open in Phase 5: the owner's steps in section 8, "Put the web app online", and the phone test there. Phase 6 starts only after the owner says "go ahead".
 
 ## Start here
 
-**Make a reel in the web app**
+**Make a reel with the phone (live site)**
+
+1. First time only: the steps in section 8, "Put the web app online".
+2. On the Mac, run `npm run worker`. This is the editor. The Mac stays awake until Ctrl+C. Leave the window and the lid open and the charger connected.
+3. On the phone, open the live address, log in and press "New reel". Choose the video, photos and logo, type price and offer, and press "Make my reel".
+4. Watch the reel. Correct words, price or offer below it and press "Make the reel again". That is free.
+
+**Make a reel with everything on this Mac**
 
 1. First time only: do the four settings in section 8. `npm run check` says what is still missing. It is free and never shows a key.
-2. Run `npm run dev`. It starts the web app and the editor (the worker). Leave the window open.
-3. Open http://localhost:3000, log in and press "New reel". Choose the video, photos and logo, type price and offer, and press "Make my reel".
-4. Watch the reel. Correct words, price or offer below it and press "Make the reel again". That is free.
-5. Ctrl+C in the window stops everything.
+2. Run `npm run dev`. It starts the web app and the editor together. Leave the window open.
+3. Open http://localhost:3000 and go on as in steps 3 and 4 above. Ctrl+C in the window stops everything.
 
-A real reel costs about Rs 6 to 9. To try everything for free, start with `MOCK_AI=true npm run dev`. The captions are then sample words.
+Use only one of the two commands at a time, because both take reels from the same queue.
+
+A real reel costs about Rs 6 to 9. To try everything for free, write `MOCK_AI=true` in front: `MOCK_AI=true npm run worker`. The captions are then sample words.
 
 **Make a reel from the command line**
 
@@ -60,7 +67,7 @@ Phone / laptop browser ---- video, photos (links with a time limit) ----+
         |                                                               |
         v                                                               v
 Next.js web app  ------>  Supabase                               Cloudflare R2
-(this Mac, later Vercel)  (login, data, job queue)               (all files, private)
+(Vercel, or this Mac)     (login, data, job queue)               (all files, private)
                                 ^                                       ^
                                 |                                       |
                           Worker on the Mac ----------------------------+
@@ -74,6 +81,8 @@ Next.js web app  ------>  Supabase                               Cloudflare R2
 2. "Make my reel" puts the reel into the queue. The queue is the table `reels` in Supabase.
 3. The worker takes the reel, gets its files, makes the reel with the pipeline in section 6 and stores the result in R2.
 4. The page asks every 2 seconds how far it is, and then shows the reel.
+
+The live site and the web app on this Mac are the same program with the same database and files. A reel sent from either one waits in the same queue, and the worker on the Mac makes it. While the worker is off, the page says "Editor offline" and the reel waits.
 
 The web app never processes video. The worker makes only outgoing connections, so no tunnel is needed. The Mac must be on, awake and online. The command line works without Supabase and R2: files come from `/test-clips` and `/test-assets`, the result goes to `/out`.
 
@@ -89,14 +98,14 @@ Who gets which keys:
 ## 3. Folder structure
 
 ```
-/web                    the web app (Next.js): app = pages, components, lib = login, data, uploads
+/web                    the web app (Next.js): app = pages, components, lib = login, data, uploads, vercel.json = settings for Vercel
 /worker/src             the video pipeline, all commands, and the worker for the web app
 /worker/remotion        what is drawn on the video: template, captions, fonts, colours, movements
 /worker/remotion/parts  reusable animated parts: hook title, price tag, offer badge, end card ...
 /worker/assets/models   two small local models: voice detector, face detector
 /worker/assets/music    music for the web app with its licence notes (not in Git)
 /shared                 used by both sides: edit plan form (plan.ts), API prices (prices.ts), caption lines (pages.ts),
-                        what a reel is and all limits (reels.ts), file store (storage.ts)
+                        what a reel is and all limits (reels.ts), file store (storage.ts), which setting belongs where (settings.ts)
 /supabase/migrations    the database, run once in the SQL Editor of Supabase
 /scripts                npm run dev and npm run check
 /web/test  /worker/test  /shared/test  /supabase/test    automatic tests
@@ -144,7 +153,7 @@ Statuses: `uploading`, `queued`, `working`, `done`, `failed`.
 - The worker reports every 2 seconds while it works. When it is silent for 2 minutes, the reel is given out again. At most 3 tries.
 - Each claim has a new secret number. A worker that has lost its claim stops and cannot change the reel any more.
 - A busy AI service is tried again after 3 minutes and a crash after 20 seconds, but never by itself when the useless answer was already paid for. Everything else stops at once and says why.
-- A reel that takes more than 30 minutes is stopped. Ctrl+C gives the reel back to the queue, which does not count as a try.
+- A reel that takes more than 30 minutes is stopped. Ctrl+C, or closing the window, gives the reel back to the queue, which does not count as a try.
 
 **Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts.
 
@@ -355,7 +364,7 @@ Colours come from the logo (`theme.ts`). Movements are in `motion.ts`. Plans wit
 
 Checked on 2026-12-22. Prices change, so check again before relying on them.
 
-All are in use, except Vercel, which is planned for Phase 5.
+All are in use. Vercel starts with the steps in section 8.
 
 | Service | Use | Why | Price seen |
 | --- | --- | --- | --- |
@@ -367,7 +376,7 @@ All are in use, except Vercel, which is planned for Phase 5.
 | Remotion | Render | Video made with React, runs locally | Free for individuals and companies up to 3 employees |
 | Supabase | Login, database | Free plan is enough | Free; pauses after 1 week of inactivity |
 | Cloudflare R2 | Files | No download charges, no 50 MB limit | 10 GB free |
-| Vercel | Hosts `/web` | Simple Next.js hosting | Hobby is non-commercial only; Pro is $20/month |
+| Vercel | Hosts `/web` | Simple Next.js hosting | Hobby is free, but not for business; Pro is $20/month |
 
 Odia's Sarvam language code is `od-IN`. Automatic detection is `unknown`.
 
@@ -431,13 +440,13 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 | `DAILY_REEL_LIMIT`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS` | Limits of the web app. Read by the worker when it starts |
 | `FFMPEG_PATH`, `FFPROBE_PATH` | Where FFmpeg is |
 | `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB` | Only `npm run cut` and `npm run captions` |
-| `APP_URL` | Only `npm run check`: the address of the web app |
+| `APP_URL` | Only `npm run check`: the address of the live site. Empty = only this computer is checked |
 
 ### Settings by hand for the web app
 
 `npm run check` shows which of these are still open.
 
-1. **Cloudflare**, R2 object storage, your bucket, Settings, CORS Policy, "Add CORS policy", tab JSON. Paste this and save. It allows the browser to send files from this address (Phase 5 adds the live address):
+1. **Cloudflare**, R2 object storage, your bucket, Settings, CORS Policy, "Add CORS policy", tab JSON. Paste this and save. It allows the browser to send files from this address (the live address is added in "Put the web app online"):
    ```json
    [{"AllowedOrigins":["http://localhost:3000"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedHeaders":["Content-Type"],"ExposeHeaders":["ETag","Content-Length"],"MaxAgeSeconds":3600}]
    ```
@@ -446,7 +455,68 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 3. **Supabase**, Authentication, Users, "Add user", "Create new user": email and a strong password, tick "Auto Confirm User".
 4. **Supabase**, SQL Editor, "New query": paste everything from `supabase/migrations/0001_reels.sql` and press Run. Only once. It is all or nothing: after an error nothing has changed.
 
-From zero on a Mac:
+### Put the web app online
+
+Only `/web` goes to Vercel. The videos are still made on the Mac. Most settings come from the repository, so only the Root Directory and the six values are entered by hand. Nothing here costs money.
+
+| Setting in Vercel | Value | Set by |
+| --- | --- | --- |
+| Root Directory | `web` | **by hand** |
+| Include files outside the root directory in the Build Step | on, because of `/shared` | already on |
+| Framework | Next.js | `web/vercel.json` |
+| Build Command, Output Directory | leave them as they are | Vercel |
+| Install Command | `npm ci --workspace=@reel-maker/web`, which leaves out the large packages of the worker | `web/vercel.json` |
+| Node.js | 24 | `web/package.json` |
+| Function region | `dub1` (Dublin), because the Supabase project is in Ireland (`eu-west-1`) | `web/vercel.json` |
+
+| Name | Secret? | Type in Vercel |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | no | Config |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | no | Config |
+| `R2_ACCOUNT_ID` | no | Config |
+| `R2_BUCKET` | no | Config |
+| `R2_ACCESS_KEY_ID` | **yes** | Secret |
+| `R2_SECRET_ACCESS_KEY` | **yes** | Secret |
+
+`SUPABASE_SECRET_KEY` and the three AI keys never go to Vercel. The build stops with a plain sentence when one of the six is missing, or when one of these four is there. The lists are in `/shared/settings.ts`.
+
+1. Copy the six lines without showing them:
+   ```
+   grep -E '^(NEXT_PUBLIC_SUPABASE_URL|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|R2_ACCOUNT_ID|R2_BUCKET|R2_ACCESS_KEY_ID|R2_SECRET_ACCESS_KEY)=' .env.local | pbcopy
+   ```
+2. **Vercel**, log in with GitHub. "Create New", "Project", "Import" next to the repository. Root Directory: "Edit", `web`. Environment Variables: click into the field "Key" and paste. Set the two R2 keys to the type Secret. "Deploy".
+3. Copy the address under "Domains" on the page of the project. The longer addresses of single deployments are only for the owner, and uploads do not work there.
+4. Add `APP_URL=https://YOUR-ADDRESS.vercel.app` to `.env.local` and run `npm run check`. It prints the text for Cloudflare with this address already in it.
+5. **Cloudflare**, R2 object storage, your bucket, Settings, CORS Policy: replace the text with the printed one and save. It looks like this:
+   ```json
+   [{"AllowedOrigins":["http://localhost:3000","https://YOUR-ADDRESS.vercel.app"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedHeaders":["Content-Type"],"ExposeHeaders":["ETag","Content-Length"],"MaxAgeSeconds":3600}]
+   ```
+6. **Supabase**, Authentication, URL Configuration, "Site URL": replace `http://localhost:3000` with the live address and save. It is only used in emails. Nothing is needed under "Redirect URLs", because the login uses a password.
+7. Run `npm run check` until everything is ok.
+8. Start with a free test: `MOCK_AI=true npm run worker`, then the phone test below.
+
+Do not write the live address into this file, because the repository is public.
+
+**After that,** every push to `main` goes live by itself. Vercel leaves out pushes that change only the worker. When a new version is bad: Vercel, the project, "Instant Rollback" brings back the one before. After changing a value in Vercel, deploy again: "Deployments", the newest one, "Redeploy".
+
+**Vercel Pro ($20 a month)** is needed as soon as the app is used for business, for example for clients. The free Hobby plan is only for "personal or non-commercial use" (Vercel's terms, read on 2026-12-23). Trying it out as the owner is fine. The technical limits of Hobby are far away, because the videos never pass through Vercel.
+
+### Phone test
+
+With Wi-Fi off, so it runs over mobile data. The first round is free with `MOCK_AI=true npm run worker`. A finished reel is about 40 MB, and Before and After are loaded only when they are played.
+
+- [ ] The live address opens the login page. A wrong password gives a plain message. The right one shows the reels
+- [ ] "Editor online" at the top. After Ctrl+C on the Mac it says "Editor offline"
+- [ ] New reel with a video from the camera and a photo. The upload shows its progress, and goes on after looking at another page of the app
+- [ ] Switch to another app for a moment during the upload and come back: it goes on or can be tried again
+- [ ] "Make my reel", close the page, open it again: the progress is still there
+- [ ] Before and After play with sound
+- [ ] Share sends the video to WhatsApp or Instagram. Download saves it
+- [ ] Correct a word and the price: ready in about 35 seconds, and the AI cost stays the same
+- [ ] One real reel with `npm run worker`: right words, right price and offer
+- [ ] Log out, then open the address of the reel: the login page comes
+
+### From zero on a Mac
 
 1. Install Node.js 24 and Homebrew.
 2. `brew install ffmpeg-full` (the normal `ffmpeg` build lacks the `zscale` filter needed for HDR phone video).
@@ -462,16 +532,17 @@ Checklist by phase:
 - [x] Phase 2: Sarvam key in `.env.local`, and `MOCK_AI=false`
 - [x] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
 - [x] Phase 4: Supabase project, R2 bucket, all values in `.env.local`
-- [ ] Phase 4: the four settings by hand above
-- [ ] Phase 5: Vercel account
+- [x] Phase 4: the four settings by hand above (`npm run check` was all ok on 2026-12-23)
+- [ ] Phase 5: the steps in "Put the web app online", then the phone test
 
 ## 9. Run, test, deploy
 
 ```
 npm run dev                                                # web app and worker together, real AI (about Rs 6-9 per reel)
 MOCK_AI=true npm run dev                                   # the same with sample answers, free
-npm run check                                              # is everything set up? free
-npm run worker                                             # only the worker (needed in Phase 5)
+npm run worker                                             # only the worker, for the live site. Keeps the Mac awake. Real AI
+MOCK_AI=true npm run worker                                # the same with sample answers, free
+npm run check                                              # is everything set up, also the live site? free
 ```
 
 Without the web app:
@@ -493,7 +564,11 @@ npm run typecheck
 
 Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points to `ffmpeg-full`. FFmpeg 7 or newer is needed. The database tests run the real SQL file in a small Postgres inside the test (PGlite), without any connection to Supabase.
 
-`npm run dev` can only be opened on this Mac (`localhost`), not from the phone. Planned for Phase 5: one command that starts only the worker and keeps the Mac awake (`caffeinate`). Only `/web` is deployed to Vercel.
+`npm run dev` can only be opened on this Mac (`localhost`), not from the phone. The phone uses the live site.
+
+`npm run worker` keeps the Mac awake with the Mac's own tool `caffeinate`, which ends together with the worker. The screen may go dark. On Linux this part is left out. The worker says so when another one was online in the last 45 seconds. After a restart of the Mac it must be started again by hand.
+
+Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ## 10. Decisions and reasons
 
@@ -526,13 +601,19 @@ Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points 
 | Each reel is made in its own process | It can be stopped completely, and a crash does not take the worker down |
 | The drawn video is kept in pieces of 2 seconds | After a correction only the changed seconds are drawn again (idea 4 of the speed list) |
 | The web app has no secret Supabase key | It acts as the logged-in user, so a mistake in a page cannot show data of someone else |
+| Vercel's functions run in Dublin | The database is in Ireland, and a page asks it several times. The phone asks Vercel only once |
+| Settings for Vercel are in the repository | Less to click, nothing to forget, and the worker's large packages are not installed there |
+| The build in Vercel stops when a value is missing, or a key of the worker is there | A mistake shows at once and in plain words, not later on the phone. AI keys do not lie where nobody needs them |
+| The worker itself keeps the Mac awake | One command, and it can never stay awake by mistake after the worker has ended |
 | Own small code for R2 on top of `aws4fetch` | Only a few questions are needed; the official AWS package is many times larger |
 
 ## 11. Known issues and next steps
 
 **To decide or check by the owner**
 
-- **The four settings in section 8.** Without them the web app cannot start working.
+- **Put the web app online:** the steps in section 8, then the phone test there.
+- **Vercel Pro** before the app is used for clients, see section 8.
+- The Supabase project is in Ireland. From India, a page therefore opens a little slower than with a project in Mumbai (about 0.2 seconds, estimated). A project cannot move, so changing this means a new project in Mumbai and `bom1` in `web/vercel.json`. If wanted, best before real client data is in it.
 - Watch `/out/phase4-test/reel.mp4`, the first reel made in the browser with the real AI services. The word "Lane" is marked as doubtful there.
 - **When Gemini is busy:** accept the wait, or pay about Rs 3 to 4 more per reel for Google's "priority" lane? See "Known problems".
 - Second reel: the video shows one blue cloth, the photo a stack of 12 handkerchiefs. Do Rs 3,000 and Buy 1 Get 1 Free fit that stack?
@@ -545,8 +626,10 @@ Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points 
 
 **Known problems**
 
-- **The web app has not run with the real Supabase project yet**, because its settings were still open on 2026-12-23. Login, rules and queue were tested on this Mac with a stand-in that uses the same kind of database and the real SQL file. R2 and the AI services were the real ones.
-- Until Phase 5 the web app can only be opened on this Mac.
+- **The live site itself is not tested yet**, because it does not exist before the owner's steps. Tested on this Mac: Vercel's own build program with these settings, the packages for Linux, and the finished build together with `npm run worker` as two separate programs, with the real bucket and a normal browser.
+- **No whole reel has gone through the real Supabase project yet.** Its settings are all ok, but the table was still empty on 2026-12-23. The queue was tested with a stand-in that uses the same kind of database and the real SQL file. The first free test reel proves it.
+- If the repository is made private while the Vercel plan is Hobby, Vercel refuses new versions until the commits carry an email address that belongs to the owner's GitHub account. Now they carry an automatic one from this Mac.
+- For Supabase, all logins of the live site come from the same few addresses. It allows 30 at once and 150 in 5 minutes, which is plenty for one user.
 - A finished reel has about 40 MB for 35 seconds. That is a lot for mobile data. Planned for Phase 6: a lighter file for watching, the full one for download.
 - Which music is used cannot be chosen in the web app, only on or off.
 - Old browsers may show no preview for a HEIC photo or an HEVC video. The reel itself is not affected.
@@ -567,14 +650,13 @@ Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points 
 - Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
 - An upright 9:16 video has little spare picture, so a face near the edge moves towards the centre but does not reach it.
 - Low-resolution video, such as clips sent through WhatsApp, looks soft at 1080x1920. Use the original file.
-- `caffeinate` does not keep a MacBook awake with the lid closed. Keep it open and plugged in.
-- Sharing a video file from the browser needs HTTPS, so Share can only be tested on a phone after Phase 5. Download works before that.
+- `npm run worker` cannot keep a MacBook awake with the lid closed. Keep it open and plugged in.
+- Sharing a video file from the browser needs HTTPS, so Share can only be tested on the live site.
 
 ### Next steps
 
-1. The owner does the four settings in section 8, runs `npm run check` and `npm run dev`, and makes a first reel in the browser.
-2. **Phase 5:** put the web app on **Vercel**, add the live address to Supabase and R2, one command that keeps the Mac awake while the worker runs, and a test on the phone with mobile data. The worker stays on the Mac, because video work must never run on Vercel.
-3. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client.
+1. **Phase 5, the owner's part:** the steps in "Put the web app online" (section 8), a free test reel, then the phone test over mobile data. The worker stays on the Mac, because video work must never run on Vercel.
+2. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client.
 
 ### Phases
 
@@ -584,8 +666,8 @@ Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points 
 | 1 (built) | Command line: video in, pauses removed, 9:16 MP4 out | No chopped words on test clips |
 | 2 (built) | Sarvam transcript and Remotion captions | Hindi, Hinglish and Odia captions are correct |
 | 3 (built, owner to approve the reel) | Gemini, Claude plan, photos, logo, music, one template | The reel is postable |
-| 4 (built, to be tried with the real Supabase) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
-| 5 | Vercel and phone testing on mobile data | Works from the phone away from home |
+| 4 (built) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
+| 5 (code ready, the owner puts it online) | Vercel and phone testing on mobile data | Works from the phone away from home |
 | 6 | Other two templates, polish | Ready to show a client |
 
 ### Later (not in the MVP)
@@ -605,3 +687,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Documents brought up to date with Phase 3: "Start here", where files go, real pipeline order, cost per reel, known problems, next steps. `.env.example` now has names only, with usual values in comments. No program code changed | Owner request, so the project can be understood later | `PROJECT.md`, `CLAUDE.md`, `.env.example` |
 | 2026-12-22 | Faster with the same picture quality: fast encoder setting with a higher quality level for the cut and the finished video; colour-corrected video kept between re-renders. Gemini: answers arrive in pieces, `GEMINI_TIMEOUT_SECONDS` added, the backup is asked once when the main model is busy or silent, a busy model is left alone for 10 minutes, and model, cost, time and reason are printed and saved. Settings are checked before anything is paid | Owner approved speed ideas 1 to 3 (idea 4, drawing only changed seconds, waits for the web app) and wanted no long waits for a busy model | `worker/src/gemini.ts`, `reel.ts`, `grade.ts`, `render-reel.ts`, `render.ts`, `captions.ts`, `ffmpeg.ts`, `worker/test/`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Phase 4: the web app on this Mac.** Pages for login, reels, new reel, one reel, and businesses. Database with Row Level Security and a job queue. Private files in R2 with links that run out, uploads in parts. A worker that takes each job once, takes over stuck ones and deletes old files. iPhone HDR video and HEIC photos. Corrections draw only the changed seconds. Costs per reel, daily limit. New commands `dev`, `worker` and `check`, new settings `DAILY_REEL_LIMIT` and `APP_URL`. Errors in plain words in the whole pipeline. Tests also cover the database, uploads and stopping a job | Owner request, Phase 4 | `web/`, `supabase/`, `scripts/`, `shared/`, `worker/src/worker.ts`, `job.ts`, `pieces.ts`, `plain.ts`, `web-files.ts`, smaller changes in most files of `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |
+| 2026-12-23 | **Phase 5, code side: ready for Vercel.** Settings for Vercel in the repository (Next.js, only the packages of the web app, Dublin, Node 24). The build stops when one of the six values is missing or a key of the worker is there. `npm run worker` keeps the Mac awake and warns about a second worker. `npm run check` also tests the live site and prints the finished CORS text. One list of settings instead of four. Fixed: with `npm run worker`, Ctrl+C arrived twice and ended the worker too early, and closing the window did the same. The app then said "online" for up to 45 seconds, and a reel in progress could be given back only after 2 minutes. Steps for going online and the phone test written down | Owner request, Phase 5 | `web/vercel.json`, `web/package.json`, `web/next.config.ts`, `shared/settings.ts`, `shared/storage.ts`, `shared/test/`, `scripts/`, `worker/src/worker.ts`, `job.ts`, `reel.ts`, `package.json`, `package-lock.json`, `.env.example`, `PROJECT.md` |
