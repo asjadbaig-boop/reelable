@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INR_PER_USD, tokenCostUsd, tokenPrice } from "../../shared/prices.ts";
+import { Plain } from "./plain.ts";
 
 export type Part =
   | { type: "text"; text: string }
@@ -16,14 +17,14 @@ const REST_MS = 10 * 60_000;
 export const busyAt = new Map<string, number>();
 
 /** This model gave no answer, but another one may. Everything else that goes wrong stops the work. */
-class NoAnswer extends Error {}
+class NoAnswer extends Error { billed = false; }
 
 /** Reads the settings. Called before anything is paid for, so a typing mistake costs nothing. */
 export function geminiSettings() {
   const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("No Gemini key found. Put GEMINI_API_KEY in .env.local.");
+  if (!key) throw new Plain("No Gemini key found. Put GEMINI_API_KEY in .env.local.");
   const seconds = Number(process.env.GEMINI_TIMEOUT_SECONDS || 20);
-  if (!(seconds > 0 && seconds <= LONGEST)) throw new Error(`GEMINI_TIMEOUT_SECONDS must be a number of seconds up to ${LONGEST}, such as 20.`);
+  if (!(seconds > 0 && seconds <= LONGEST)) throw new Plain(`GEMINI_TIMEOUT_SECONDS must be a number of seconds up to ${LONGEST}, such as 20.`);
   const models = [...new Set([process.env.GEMINI_MODEL || "gemini-3.8-flash", process.env.GEMINI_BACKUP_MODEL || "gemini-3.6-flash"])];
   for (const m of models) tokenPrice(m); // Refuses a model whose price is unknown.
   return { key, seconds, models };
@@ -44,7 +45,7 @@ async function* eventsOf(body: AsyncIterable<Uint8Array>): AsyncGenerator<any> {
 async function askModel(model: string, what: string, question: object, key: string, silence: number) {
   const stop = new AbortController(), base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta";
   let started = false;
-  const give = (why: string, cause = "") => new NoAnswer(`${why} (${started ? "Google may bill the part that had arrived" : "not billed"})`, { cause: cause.replaceAll(key, "[key]").replace(/\s+/g, " ").slice(0, 400) });
+  const give = (why: string, cause = "") => Object.assign(new NoAnswer(`${why} (${started ? "Google may bill the part that had arrived" : "not billed"})`, { cause: cause.replaceAll(key, "[key]").replace(/\s+/g, " ").slice(0, 400) }), { billed: started });
   const quiet = setTimeout(() => stop.abort(give(started ? `went silent for ${silence} s in the middle of its answer` : `did not start to answer within ${silence} s`)), silence * 1000);
   const longest = setTimeout(() => stop.abort(give(`was not finished after ${LONGEST} s`)), LONGEST * 1000);
   try {
@@ -53,7 +54,7 @@ async function askModel(model: string, what: string, question: object, key: stri
     if (!r.ok) {
       const refused = give(`is busy, error ${r.status}`, await r.text());
       if (r.status === 408 || r.status === 429 || r.status >= 500) throw refused;
-      throw new Error(`Gemini failed at "${what}" (${model}, ${r.status}): ${refused.cause}`);
+      throw new Plain(`${r.status === 401 || r.status === 403 ? "Google did not accept the Gemini key. Check GEMINI_API_KEY in .env.local." : "Google's Gemini refused the question."}\nGemini failed at "${what}" (${model}, ${r.status}): ${refused.cause}`);
     }
     let text = "", end: any;
     for await (const e of eventsOf(r.body!)) {
@@ -84,6 +85,7 @@ export async function askGemini<T>(o: {
     response_format: { type: "text", mime_type: "application/json", schema } };
   const rested = models.filter((m) => Date.now() - (busyAt.get(m) ?? 0) > REST_MS), queue = rested.length ? rested : models;
   const failed = models.filter((m) => !queue.includes(m)).map((m) => `${m} was busy a moment ago, so it was not asked.`), reasons: string[] = [];
+  let billed = false;
   for (const f of failed) console.log(`    ${f}`);
   for (const [i, model] of queue.entries()) {
     const next = queue[i + 1], began = performance.now();
@@ -91,7 +93,7 @@ export async function askGemini<T>(o: {
     try { a = await askModel(model, o.what, question, key, next ? seconds : Math.max(seconds, BACKUP_SILENCE)); }
     catch (e) {
       if (!(e instanceof NoAnswer)) throw e;
-      busyAt.set(model, Date.now());
+      busyAt.set(model, Date.now()); billed ||= e.billed;
       failed.push(`${model} ${e.message}.`); reasons.push(`${model} ${e.message}${e.cause ? `: ${e.cause}` : ""}`);
       if (next) console.log(`    ${failed.at(-1)} Asking ${next} instead.`);
       continue;
@@ -100,12 +102,12 @@ export async function askGemini<T>(o: {
     const outputTokens = (a.usage.total_output_tokens ?? 0) + (a.usage.total_thought_tokens ?? 0);
     const usage: Usage = { service: model, what: o.what, inputTokens, outputTokens, costUsd: tokenCostUsd(model, inputTokens, outputTokens),
       seconds: Math.round((performance.now() - began) / 1000), ...(failed.length && { note: failed.join(" ") }) };
-    const unusable = (why: string) => new Error(`Gemini's answer for "${o.what}" ${why}. ${model} cost Rs ${(usage.costUsd * INR_PER_USD).toFixed(2)} for it.`);
+    const unusable = (why: string) => new Plain(`Gemini's answer for "${o.what}" ${why}. ${model} cost Rs ${(usage.costUsd * INR_PER_USD).toFixed(2)} for it.`, { usage: [usage] });
     let json: unknown;
     try { json = JSON.parse(a.text); } catch { throw unusable(`was not complete (${a.status})`); }
     const parsed = o.schema.safeParse(json);
     if (!parsed.success) throw unusable(`had the wrong form: ${z.prettifyError(parsed.error)}`);
     return { value: parsed.data, usage };
   }
-  throw new Error(`Gemini could not answer "${o.what}". Try again in a few minutes; answers that were already paid for are remembered.\n- ${reasons.join("\n- ")}`);
+  throw new Plain(`Google's Gemini is too busy right now. Answers that were already paid for are remembered. Try again in a few minutes.\nGemini could not answer "${o.what}":\n- ${reasons.join("\n- ")}`, { again: !billed });
 }

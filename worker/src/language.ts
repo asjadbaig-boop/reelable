@@ -75,10 +75,13 @@ Listen to each word at its time. Return exactly one entry per number, in order:
  * phrase by phrase, is only used to find doubtful words, never to change one silently.
  */
 export function joinLanguages(words: Word[], heard: z.infer<typeof HeardWords>["words"], phrases: Phrase[]): SpokenWord[] {
-  if (heard.length !== words.length || heard.some((h, i) => h.n !== i + 1))
-    throw new Error(`The language check returned ${heard.length} words instead of ${words.length}.`);
+  const answer = new Map(heard.map((h) => [h.n, h])), missing = words.filter((_, i) => !answer.has(i + 1)).length;
+  if (missing > words.length * 0.1) throw new Error(`The language check returned ${words.length - missing} of ${words.length} words.`);
   return words.map((w, i) => {
-    const h = heard[i], text = h.text.trim().normalize("NFC"), doubts: string[] = [];
+    const h = answer.get(i + 1);
+    // In a long clip the checker sometimes skips a word. Then the owner has a look.
+    if (!h) return { ...w, id: i + 1, language: lettersOf(w.text) ?? "odia", doubt: "the checker skipped this word" };
+    const text = h.text.trim().normalize("NFC"), doubts: string[] = [];
     // The letters must belong to the language. If not, keep what Sarvam wrote and ask the owner.
     const right = lettersOf(text) === h.language;
     if (!right) doubts.push(`the checker said ${NAMES[h.language]} but wrote "${text}"`);

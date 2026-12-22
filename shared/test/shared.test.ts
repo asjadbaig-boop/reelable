@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Details, endingOf, FULL, percent, RERENDER, STEPS } from "../reels.ts";
+import { openStorage, PART_BYTES, partsOf, readParts } from "../storage.ts";
+
+const storage = openStorage({ R2_ACCOUNT_ID: "account", R2_ACCESS_KEY_ID: "id", R2_SECRET_ACCESS_KEY: "very-secret", R2_BUCKET: "bucket" });
+
+test("a link is for one file and a limited time, and does not contain the secret", async () => {
+  const url = new URL(await storage.link("me/reels/1/raw video.mov", { method: "PUT", seconds: 600 }));
+  assert.equal(url.origin + url.pathname, "https://account.r2.cloudflarestorage.com/bucket/me/reels/1/raw%20video.mov");
+  assert.equal(url.searchParams.get("X-Amz-Expires"), "600");
+  assert.ok(url.searchParams.get("X-Amz-Signature")); assert.ok(!url.href.includes("very-secret"));
+});
+
+test("links with the same start are the same, so a phone does not load a video twice", async () => {
+  const since = new Date("2026-12-22T12:00:00Z"), link = () => storage.link("a.mp4", { since, seconds: 43200 });
+  assert.equal(await link(), await link());
+  assert.equal(new URL(await link()).searchParams.get("X-Amz-Date"), "20261222T120000Z");
+});
+
+test("a download link gives the file a harmless name", async () => {
+  const url = new URL(await storage.link("a.mp4", { download: 'x"; evil=1\r\n.mp4' }));
+  assert.equal(url.searchParams.get("response-content-disposition"), 'attachment; filename="x-evil-1-.mp4"');
+});
+
+test("large files are cut into parts, and the answer about arrived parts is read", () => {
+  assert.equal(partsOf(1), 1); assert.equal(partsOf(PART_BYTES), 1); assert.equal(partsOf(PART_BYTES + 1), 2);
+  assert.deepEqual(readParts("<R><Part><PartNumber>2</PartNumber><ETag>&quot;abc&quot;</ETag><Size>10</Size></Part></R>"), [{ n: 2, etag: '"abc"', bytes: 10 }]);
+});
+
+test("videos from phones are accepted, other files are not", () => {
+  assert.equal(endingOf("video", "IMG_1.MOV", "video/quicktime"), "mov"); assert.equal(endingOf("video", "clip", "video/mp4"), "mp4");
+  assert.equal(endingOf("video", "notes.pdf", "application/pdf"), null); assert.equal(endingOf("video", "a.jpg", "image/jpeg"), null);
+  assert.equal(endingOf("picture", "IMG_1.HEIC", ""), "heic"); assert.equal(endingOf("logo", "IMG_1.HEIC", "image/heic"), null); assert.equal(endingOf("logo", "a.svg", "image/svg+xml"), null);
+});
+
+test("the progress goes from 0 to 100 without jumping back", () => {
+  for (const [job, steps] of [["full", FULL], ["rerender", RERENDER]] as const) {
+    const all = steps.flatMap((s) => [percent(s, 0, job), percent(s, 0.5, job), percent(s, 1, job)]);
+    assert.equal(all[0], 0); assert.equal(all.at(-1), 100); assert.deepEqual(all, [...all].sort((a, b) => a - b));
+  }
+  assert.equal(FULL.length, Object.keys(STEPS).length);
+});
+
+test("details stay exactly as typed, only spaces at the ends go", () => {
+  assert.deepEqual(Details.parse({ businessName: " Asha's ", price: "₹3,000", offer: "Buy 1 Get 1 Free" }), { businessName: "Asha's", phone: "", price: "₹3,000", offer: "Buy 1 Get 1 Free" });
+  assert.equal(Details.safeParse({ price: "9".repeat(41) }).success, false);
+});

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { ffmpeg, FPS, probe, RATE, SAMPLES_PER_FRAME, type Probe } from "./ffmpeg.ts";
+import { Plain } from "./plain.ts";
 
 export type Prepared = {
   source: Probe;
@@ -11,7 +12,8 @@ export type Prepared = {
   audio: Float32Array;
 };
 
-function colourFilter(p: Probe): string {
+/** Brings any phone video to normal colours, also HDR. */
+export function colourFilter(p: Probe): string {
   if (p.hdr) {
     // HDR phone video: to linear light, to the normal colour range, squeeze highlights, back to video.
     // 203 is the standard brightness of plain white in HDR video.
@@ -27,7 +29,7 @@ export async function prepare(input: string, tmp: string): Promise<Prepared> {
   if (source.hdr) {
     const { stdout } = await ffmpeg(["-filters"]);
     if (!/ zscale /.test(stdout.toString()))
-      throw new Error("This is an HDR phone video and your FFmpeg cannot convert it. " +
+      throw new Plain("This is an HDR phone video and your FFmpeg cannot convert it. " +
         "Set FFMPEG_PATH in .env.local to the ffmpeg-full version (see .env.example).");
   }
   const video = path.join(tmp, "prepared.mp4");

@@ -1,14 +1,15 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Analysis } from "../../shared/plan.ts";
-import { ffmpeg } from "./ffmpeg.ts";
+import { ffmpeg, probe } from "./ffmpeg.ts";
 import { askGemini, type Part } from "./gemini.ts";
+import { colourFilter } from "./prepare.ts";
 import type { Word } from "./transcript.ts";
 
 /** Small copies are sent, never the original files. */
 export async function analyse(input: string, photos: string[], words: Word[], tmp: string) {
   const small = path.join(tmp, "small.mp4");
-  await ffmpeg(["-i", input, "-vf", "scale=-2:640,fps=15", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-ac", "1", "-c:a", "aac", "-b:a", "48k", small]);
+  await ffmpeg(["-i", input, "-vf", `scale=-2:640,fps=15,${colourFilter(await probe(input))},format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-ac", "1", "-c:a", "aac", "-b:a", "48k", small]);
   const b64 = async (f: string) => (await readFile(f)).toString("base64");
   const parts: Part[] = [{ type: "video", data: await b64(small), mime_type: "video/mp4", processing: { type: "static", fps: 4 } }];
   for (const [i, p] of photos.entries()) {

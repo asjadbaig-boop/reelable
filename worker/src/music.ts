@@ -1,5 +1,15 @@
+import { readFile } from "node:fs/promises";
 import { ffmpeg, RATE } from "./ffmpeg.ts";
 import type { Edit } from "../../shared/plan.ts";
+
+/** The text that must go into the Instagram caption: in the licence note next to the track, the lines after "... credit ...:". */
+export async function creditFor(track: string): Promise<string> {
+  const lines = (await readFile(track.replace(/\.\w+$/, ".txt"), "utf8").catch(() => "")).split(/\r?\n/).map((l) => l.trim());
+  const at = lines.findIndex((l) => /credit.*:$/i.test(l));
+  if (at < 0) return "";
+  const text = lines.slice(at + 1), first = text.findIndex(Boolean), rest = text.slice(first), end = rest.indexOf("");
+  return first < 0 ? "" : rest.slice(0, end < 0 ? undefined : end).join("\n");
+}
 
 const loudness = async (args: string[]) => {
   const { stderr } = await ffmpeg([...args, "-af", "loudnorm=print_format=json", "-f", "null", "-"]);

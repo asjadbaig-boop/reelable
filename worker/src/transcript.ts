@@ -1,13 +1,8 @@
 // Words and their times. Pure functions, no network.
+import type { Word } from "../../shared/pages.ts";
 import { mapTime, mergeRanges, type Range } from "./ranges.ts";
 
-export type Word = {
-  text: string; start: number; end: number;
-  /** The speaker paused before this word (the pause itself may be cut out). */
-  afterPause?: boolean;
-  /** An important word, shown stronger. */
-  strong?: boolean;
-};
+export type { Word };
 export type RawWord = { text: string; start: number | null; end: number | null };
 
 /** Sarvam sometimes cannot time a word. Share the space between its neighbours. */

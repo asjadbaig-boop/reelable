@@ -5,7 +5,7 @@ import { cutVideo, PRESETS, type Settings } from "./cut.ts";
 import { renderCaptions } from "./captions.ts";
 import { writeFile } from "node:fs/promises";
 import { listenOnce } from "./listen.ts";
-import { makePages } from "./pages.ts";
+import { makePages } from "../../shared/pages.ts";
 import type { Range } from "./ranges.ts";
 import type { Mode } from "./sarvam.ts";
 

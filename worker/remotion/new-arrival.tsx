@@ -1,7 +1,7 @@
 import { AbsoluteFill, Easing, Freeze, interpolate, Sequence, useVideoConfig } from "remotion";
 import type { Brand } from "../../shared/plan.ts";
 import { DEAL, H, PRODUCT, SAFE, SWEEP, W, LOGO, type Box, type PathPoint } from "../src/layout.ts";
-import type { Page } from "../src/pages.ts";
+import type { Page } from "../../shared/pages.ts";
 import type { Timeline } from "../src/timeline.ts";
 import { Captions } from "./captions.tsx";
 import { clamped, leave, springAt, useTime } from "./motion.ts";

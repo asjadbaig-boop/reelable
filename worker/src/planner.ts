@@ -3,6 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { tokenCostUsd } from "../../shared/prices.ts";
 import { Plan, type Analysis, type Brand } from "../../shared/plan.ts";
 import type { Usage } from "./gemini.ts";
+import { Plain } from "./plain.ts";
 import type { Word } from "./transcript.ts";
 
 export const RULES = `You are the editor of premium short vertical retail reels (Instagram, India). You choose building blocks and moments. Fixed code draws everything in the shop's brand style.
@@ -49,18 +50,28 @@ Weak takes are numbered from 1 in the order of the list. Product photos: ${i.pho
 Brand fields typed by the owner: ${JSON.stringify(i.brand)}`;
 }
 
-/** Ask for a plan. When the rules are broken, ask once more with the problems, then stop. */
-export async function askPlan(input: PlanInput, check: (p: Plan) => string[]): Promise<{ plan: Plan; usage: Usage[] }> {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("No Claude key found. Put ANTHROPIC_API_KEY in .env.local.");
+/** Why Claude gave no answer, in plain words. Refused and unanswered questions are not billed. */
+function noAnswer(e: unknown, usage: Usage[]): unknown {
+  if (!(e instanceof Anthropic.APIError)) return e;
+  const busy = e.status === undefined || e.status === 408 || e.status === 429 || e.status >= 500;
+  const why = e.status === 401 || e.status === 403 ? "Claude did not accept the key. Check ANTHROPIC_API_KEY in .env.local." : /credit balance/i.test(e.message) ? "Your Claude credit is used up. Add credit in the Claude Console."
+    : busy ? "Claude does not answer right now. Answers that were already paid for are remembered. Try again in a few minutes." : "Claude refused the question.";
+  return new Plain(`${why}\nClaude failed (${e.status ?? "no connection"}): ${e.message}`, { again: busy, usage });
+}
+
+/** Ask for a plan. When the rules are broken, ask once more with the problems. When they are broken again, `rescue` may make
+ *  the plan fit by leaving something out, because by then the plan has been paid for. Without a rescue the work stops. */
+export async function askPlan(input: PlanInput, check: (p: Plan) => string[], rescue: (p: Plan) => Plan | null = () => null): Promise<{ plan: Plan; usage: Usage[] }> {
+  if (!process.env.ANTHROPIC_API_KEY) throw new Plain("No Claude key found. Put ANTHROPIC_API_KEY in .env.local.");
   const model = process.env.CLAUDE_MODEL || "claude-sonnet-5-6";
   const client = new Anthropic({ maxRetries: 1, timeout: 120_000 });
   const usage: Usage[] = [];
-  let problems: string[] = [], before = "";
+  let problems: string[] = [], before = "", last: Plan | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const again = attempt === 1 ? "" : `\n\nYour earlier plan was refused:\n${before}\nProblems:\n- ${problems.join("\n- ")}\nReturn a corrected plan.`;
     const r = await client.messages.create({ model, max_tokens: 12000, system: RULES,
       output_config: { effort: "medium", format: zodOutputFormat(Plan) },
-      messages: [{ role: "user", content: planPrompt(input) + again }] });
+      messages: [{ role: "user", content: planPrompt(input) + again }] }).catch((e) => { throw noAnswer(e, usage); });
     const u = r.usage, inTokens = u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     usage.push({ service: model, what: attempt === 1 ? "edit plan" : "edit plan, second try", inputTokens: inTokens,
       outputTokens: u.output_tokens, costUsd: tokenCostUsd(model, inTokens, u.output_tokens) });
@@ -71,6 +82,9 @@ export async function askPlan(input: PlanInput, check: (p: Plan) => string[]): P
     const p = Plan.safeParse(json);
     problems = p.success ? check(p.data) : p.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`);
     if (p.success && problems.length === 0) return { plan: p.data, usage };
+    if (p.success) last = p.data;
   }
-  throw new Error(`Claude's plan broke the rules twice, so nothing was rendered:\n- ${problems.join("\n- ")}`);
+  const rescued = last && rescue(last);
+  if (rescued) { console.log(`Claude's plan broke the rules twice. What did not fit was left out:\n- ${problems.join("\n- ")}`); return { plan: rescued, usage }; }
+  throw new Plain(`Claude's plan broke the rules twice, so nothing was rendered:\n- ${problems.join("\n- ")}`, { usage });
 }

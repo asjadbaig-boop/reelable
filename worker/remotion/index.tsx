@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { AbsoluteFill, cancelRender, Composition, continueRender, delayRender, OffthreadVideo, registerRoot, staticFile } from "remotion";
-import type { Page } from "../src/pages.ts";
+import type { Page } from "../../shared/pages.ts";
 import { Captions } from "./captions.tsx";
 import { fontsReady } from "./fonts.ts";
 import { NewArrival, type NewArrivalProps } from "./new-arrival.tsx";

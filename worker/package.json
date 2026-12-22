@@ -8,6 +8,8 @@
     "@fontsource/poppins": "5.3.1",
     "@remotion/bundler": "4.0.551",
     "@remotion/renderer": "4.0.551",
+    "@supabase/supabase-js": "2.121.0",
+    "aws4fetch": "1.0.20",
     "onnxruntime-node": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

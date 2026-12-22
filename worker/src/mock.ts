@@ -13,10 +13,10 @@ export const mockAnalysis = (words: Word[], photos: number): Analysis => ({
   photos: Array.from({ length: photos }, (_, i) => ({ photo: i + 1, description: "sample" })), concerns: [],
 });
 
-export function mockPlan(words: Word[]): Plan {
+export function mockPlan(words: Word[], photos: number): Plan {
   const n = words.length, at = (t: number) => Math.max(1, words.findIndex((w) => w.start > t) + 1), from = at(3.2), hero = Math.min(n - 1, at(9.5));
   return { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [],
-    showcases: [{ photo: 1, fromWord: from, toWord: Math.min(n, from + 6), priceAtWord: Math.min(n, from + 2), offerAtWord: Math.min(n, from + 3) }],
+    showcases: photos ? [{ photo: 1, fromWord: from, toWord: Math.min(n, from + 6), priceAtWord: Math.min(n, from + 2), offerAtWord: Math.min(n, from + 3) }] : [],
     offerStrips: [], heroWords: [{ fromWord: hero, toWord: Math.min(n, hero + 2), icon: "place" }],
     zooms: [{ fromWord: n, toWord: n, kind: "punch" }], highlightWords: [Math.min(5, n)], callToAction: "Visit our shop today", reason: "Sample plan." };
 }

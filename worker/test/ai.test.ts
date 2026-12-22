@@ -8,6 +8,7 @@ import { z } from "zod";
 import { Brand, type Plan } from "../../shared/plan.ts";
 import { askGemini, busyAt } from "../src/gemini.ts";
 import { askPlan } from "../src/planner.ts";
+import { explain, type Plain } from "../src/plain.ts";
 
 // A list is sent piece by piece, as Gemini does. A number in it is a wait in milliseconds, a text is sent as it is.
 let server: http.Server, seen: any[] = [], answers: [number, unknown][] = [];
@@ -59,7 +60,7 @@ test("Gemini busy: the backup is asked once, and the busy model is left alone af
 });
 test("Gemini: both models busy stops after two questions", async () => {
   answers = [[503, { error: "too many people" }], [429, {}]];
-  await assert.rejects(ask, /503.*too many people[^]*429/); assert.deepEqual(asked(), [MAIN, BACKUP]);
+  await assert.rejects(ask, (e: Plain) => /503.*too many people[^]*429/.test(e.message) && explain(e).retryIn && !explain(e).text.includes("503")); assert.deepEqual(asked(), [MAIN, BACKUP]);
 });
 test("Gemini silent: after the limit the backup is asked", async () => {
   answers = [[200, [...waiting, 3000]], [200, gemini({ a: 4 })]];
@@ -103,5 +104,17 @@ test("Claude: a refused plan gets one retry with the reasons", async () => {
 });
 test("Claude: two bad plans stop the work", async () => {
   answers = [[200, claude("{")], [200, claude({ hook: 1 })]];
-  await assert.rejects(askPlan(input, () => []), /twice/); assert.equal(seen.length, 2);
+  await assert.rejects(askPlan(input, () => []), (e: Plain) => /twice/.test(e.message) && e.usage.length === 2 && explain(e).retryIn === null); assert.equal(seen.length, 2);
+});
+test("Claude: a plan that breaks the rules twice is made to fit, because it was paid for", async () => {
+  answers = [[200, claude(good)], [200, claude({ ...good, reason: "second" })]];
+  const r = await askPlan(input, () => ["too close"], (p) => ({ ...p, reason: `${p.reason}, made to fit` }));
+  assert.equal(r.plan.reason, "second, made to fit"); assert.equal(r.usage.length, 2);
+});
+test("Claude: busy is free and tried again later; busy after a paid answer is not; an empty account is explained", async () => {
+  const failing = (e: Plain) => ({ ...explain(e), paid: e.usage.length }), run = () => askPlan(input, () => ["bad"]).then(() => null, failing);
+  answers = [[529, {}], [529, {}]]; assert.deepEqual([(await run())!.retryIn, seen.length], [180, 2]);
+  answers = [[200, claude(good)], [529, {}], [529, {}]]; const late = await run(); assert.deepEqual([late!.retryIn, late!.paid], [null, 1]);
+  answers = [[400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low" } }]]; const empty = await run();
+  assert.deepEqual([empty!.retryIn, empty!.text], [null, "Your Claude credit is used up. Add credit in the Claude Console."]);
 });

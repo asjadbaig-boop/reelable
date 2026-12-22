@@ -134,14 +134,15 @@ describe("whole tool", { concurrency: 3 }, () => {
     const kept = async () => (await readdir(reel)).filter((f) => f.includes("graded-"));
     await mkdir(reel); await writeFile(path.join(reel, "graded-notes.mp4"), "the owner's own file");
     await copyFile(await make("g1.mp4", ["-f", "lavfi", "-i", "color=gray:s=360x640:r=30:d=1"]), cut);
-    assert.equal(await gradedVideo(cut, g, out), false);
+    const again = async (grade = g) => (await gradedVideo(cut, grade, out)).again;
+    assert.equal(await again(), false);
     const first = await kept(), bright = (await frame(out, 0.5))(54, 96)[0];
     assert.ok(bright > 135, `brightness ${bright}`);
-    assert.equal(await gradedVideo(cut, g, out), true); assert.deepEqual(await kept(), first);
-    assert.equal(await gradedVideo(cut, { ...g, exposure: 0.92 }, out), false);
+    assert.equal(await again(), true); assert.deepEqual(await kept(), first);
+    assert.equal(await again({ ...g, exposure: 0.92 }), false);
     assert.ok((await frame(out, 0.5))(54, 96)[0] < bright); assert.equal((await kept()).length, 2);
     await copyFile(await make("g2.mp4", ["-f", "lavfi", "-i", "color=white:s=360x640:r=30:d=1"]), cut);
-    assert.equal(await gradedVideo(cut, g, out), false);
+    assert.equal(await again(), false);
     assert.equal((await kept()).length, 2); assert.ok((await kept()).includes("graded-notes.mp4"));
   });
 

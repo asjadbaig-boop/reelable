@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makePages, visibleLength } from "../src/pages.ts";
+import { makePages, visibleLength } from "../../shared/pages.ts";
 import { chunkSpeech, fillMissingTimes, isFiller, speechWithWords, wordsAfterCut, type Word } from "../src/transcript.ts";
 
 const w = (text: string, start: number, end: number): Word => ({ text, start, end });

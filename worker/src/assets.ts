@@ -24,8 +24,8 @@ export async function readBrand(dir: string): Promise<Brand> {
 }
 
 /** `chosen`: use only these product photos, by file name. Without it, all are used. */
-export async function readAssets(dir: string, chosen: string[] = []): Promise<Assets> {
-  const tracks = await files(path.join(dir, "music"), /\.(mp3|m4a|wav)$/i);
+export async function readAssets(dir: string, chosen: string[] = [], musicDir = path.join(dir, "music")): Promise<Assets> {
+  const tracks = await files(musicDir, /\.(mp3|m4a|wav)$/i);
   // A track without a note about its licence is never used.
   const licensed = tracks.filter((t) => existsSync(t.replace(/\.\w+$/, ".txt")));
   for (const t of tracks) if (!licensed.includes(t)) console.log(`Music "${path.basename(t)}" has no licence note (.txt), so it is not used.`);

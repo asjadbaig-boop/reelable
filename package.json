@@ -2,15 +2,26 @@
   "name": "reel-maker",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "workspaces": ["worker"],
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "worker",
+    "web"
+  ],
   "scripts": {
+    "dev": "node scripts/dev.ts",
+    "worker": "node worker/src/worker.ts",
+    "check": "node scripts/check.ts",
     "cut": "node worker/src/cli.ts",
     "captions": "node worker/src/cli.ts --captions",
     "reel": "node worker/src/reel.ts",
     "rerender": "node worker/src/reel.ts --rerender",
     "sarvam-test": "node worker/src/sarvam-test.ts",
-    "test": "node --test --test-concurrency=3 \"worker/test/*.test.ts\"",
-    "typecheck": "tsc -p worker"
+    "test": "node --test --test-concurrency=3 \"worker/test/*.test.ts\" \"supabase/test/*.test.ts\" \"shared/test/*.test.ts\" \"web/test/*.test.ts\"",
+    "typecheck": "tsc -p worker && npm run typecheck -w web"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
   }
 }

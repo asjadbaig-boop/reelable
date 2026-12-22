@@ -1,0 +1,34 @@
+@import "tailwindcss";
+@import "@fontsource/poppins/600.css";
+
+@theme {
+  --font-title: "Poppins", system-ui, sans-serif;
+  --color-paper: #f7f7f5;
+  --color-card: #ffffff;
+  --color-ink: #171717;
+  --color-soft: #5d5d57;
+  --color-line: #e5e4df;
+  --color-field: #8f8e87;
+  --color-accent: #1f4dff;
+  --color-accent-deep: #1a3fd1;
+  --color-accent-pale: #edf1ff;
+  --color-good: #0b6b3c;
+  --color-good-pale: #e8f5ee;
+  --color-wait: #855000;
+  --color-wait-pale: #fdf3e1;
+  --color-bad: #b42318;
+  --color-bad-pale: #fdeeec;
+  --shadow-card: 0 1px 2px rgb(23 23 23 / 0.05);
+  --animate-rise: rise 0.25s ease-out;
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+}
+
+@layer base {
+  html { color-scheme: light; -webkit-text-size-adjust: 100%; }
+  body { @apply bg-paper text-ink; font-size: 16px; line-height: 1.5; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: var(--font-title); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+  a, button, label, summary, input[type="checkbox"], input[type="radio"] { touch-action: manipulation; }
+  button:not(:disabled), summary, label[for], [role="button"] { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+}

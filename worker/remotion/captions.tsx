@@ -1,6 +1,6 @@
 import { AbsoluteFill } from "remotion";
 import { CAPTION, W } from "../src/layout.ts";
-import type { Page } from "../src/pages.ts";
+import type { Page } from "../../shared/pages.ts";
 import { FONT, textWidth } from "./fonts.ts";
 import { between, out, springAt, useTime } from "./motion.ts";
 

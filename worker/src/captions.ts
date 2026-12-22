@@ -4,7 +4,7 @@ import path from "node:path";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { ffmpeg, FINISHED } from "./ffmpeg.ts";
-import type { Page } from "./pages.ts";
+import type { Page } from "../../shared/pages.ts";
 
 const ENTRY = path.join(import.meta.dirname, "../remotion/index.tsx");
 

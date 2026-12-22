@@ -110,6 +110,26 @@ export function makeTimeline(plan: Plan, s: Scene): { timeline: Timeline; proble
   return { timeline: { hook, showcases, strips, heroes, zooms: zooms.sort((a, b) => a.start - b.start) }, problems };
 }
 
+/**
+ * Leaves out what does not fit, instead of refusing the whole plan. Needed when the owner adds or clears a price or offer later:
+ * then the hook can appear and get in the way of something else. A fresh plan from the AI is judged by `makeTimeline` alone.
+ */
+export function fitPlan(plan: Plan, s: Scene): { plan: Plan; timeline: Timeline; problems: string[]; leftOut: string[] } {
+  const bad = (p: Plan) => makeTimeline(p, s).problems.filter((x) => !x.startsWith("At least one showcase"));
+  const leftOut: string[] = [];
+  let problems = bad(plan);
+  while (problems.length) {
+    const without = <K extends "heroWords" | "offerStrips" | "showcases" | "zooms">(key: K, name: string) =>
+      plan[key].map((_, i) => ({ name, plan: { ...plan, [key]: (plan[key] as unknown[]).toSpliced(i, 1) } as Plan }));
+    const tries = [{ name: "the small line above the title", plan: { ...plan, hook: { ...plan.hook, kickerFrom: 0, kickerTo: 0 } } },
+      ...without("zooms", "a zoom"), ...without("heroWords", "large words"), ...without("offerStrips", "an offer strip"), ...without("showcases", "a product scene")]
+      .map((t) => ({ ...t, problems: bad(t.plan) })).sort((a, b) => a.problems.length - b.problems.length);
+    if (tries[0].problems.length >= problems.length) break;
+    leftOut.push(tries[0].name); ({ plan, problems } = tries[0]);
+  }
+  return { plan, timeline: makeTimeline(plan, s).timeline, problems, leftOut };
+}
+
 /** After cutting, words get new numbers. `order[i]` is the old number of new word i + 1. */
 export function renumber(plan: Plan, order: number[]): Plan {
   const range = <T extends Span>(r: T): T | null => {

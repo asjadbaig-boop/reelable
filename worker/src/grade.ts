@@ -51,8 +51,8 @@ export function gradeFilter(g: Grade): string {
 }
 
 /** Puts the corrected video at `output`. It is also kept next to the cut video as graded-<code>.mp4, and used again
- *  until the cut video or the colours change. Returns true when the kept one was used. */
-export async function gradedVideo(cut: string, g: Grade, output: string): Promise<boolean> {
+ *  until the cut video or the colours change. `again` is true when the kept one was used. */
+export async function gradedVideo(cut: string, g: Grade, output: string): Promise<{ name: string; again: boolean }> {
   const how = [...(g.on ? ["-vf", gradeFilter(g)] : []), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "13",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
   const dir = path.dirname(cut), name = `graded-${hash(await readFile(cut), ...how)}.mp4`, kept = path.join(dir, name), again = existsSync(kept);
@@ -63,7 +63,7 @@ export async function gradedVideo(cut: string, g: Grade, output: string): Promis
     for (const f of await readdir(dir)) if (/^graded-[0-9a-f]{24}\.mp4$/.test(f) && f !== name) await rm(path.join(dir, f));
   }
   await copyFile(kept, output, constants.COPYFILE_FICLONE);
-  return again;
+  return { name, again };
 }
 
 /** Top row before, bottom row after, at the given seconds. */

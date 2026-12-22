@@ -1,14 +1,24 @@
 # AI Reel Maker
 
-**Status on 2026-12-22: Phases 0 to 3 are built and work on this Mac from the command line.** One command turns a raw phone video into a finished "New arrival" reel. There is no web page, login, database or online storage yet: those are Phases 4 and 5. Phase 4 starts only after the owner says "go ahead".
+**Status on 2026-12-23: Phases 0 to 4 are built.** Reels are made in a web app in the browser, or from the command line. Everything runs on this Mac. The web app was tested with the real file store (R2), the real AI services, and a stand-in for Supabase on this Mac. The real Supabase project still needs the settings in section 8. Phase 5 (putting the web app online) starts only after the owner says "go ahead".
 
 ## Start here
 
-**Make a reel in five steps**
+**Make a reel in the web app**
+
+1. First time only: do the four settings in section 8. `npm run check` says what is still missing. It is free and never shows a key.
+2. Run `npm run dev`. It starts the web app and the editor (the worker). Leave the window open.
+3. Open http://localhost:3000, log in and press "New reel". Choose the video, photos and logo, type price and offer, and press "Make my reel".
+4. Watch the reel. Correct words, price or offer below it and press "Make the reel again". That is free.
+5. Ctrl+C in the window stops everything.
+
+A real reel costs about Rs 6 to 9. To try everything for free, start with `MOCK_AI=true npm run dev`. The captions are then sample words.
+
+**Make a reel from the command line**
 
 1. Put the raw video in `/test-clips`. Use the original phone file, not one sent through WhatsApp.
 2. Put the shop's files in `/test-assets` (see the table below).
-3. Check that `.env.local` has the three keys and `MOCK_AI=false`.
+3. Check that `.env.local` has the three AI keys and that `MOCK_AI` is not `true`.
 4. Run, for a Hindi speaker (leave out `--language hindi` for an Odia speaker):
    ```
    npm run reel -- "test-clips/my video.mp4" --name shop1 --language hindi --photo my-photo
@@ -25,6 +35,9 @@
 | Music | `/test-assets/music` | Used only with a `.txt` licence note of the same name next to it |
 | Price and offer | `/test-assets/brand.json` | See below |
 | Finished reels | `/out/<name>` | Made by the program |
+| Music for the web app | `/worker/assets/music` | The first track with a licence note is used. An empty folder means no music |
+
+In the web app the video, photos, logo, price and offer come from the page, not from these folders.
 
 `brand.json` looks like this. An empty field is hidden. Text is shown exactly as typed, and nothing else is ever claimed:
 
@@ -32,7 +45,7 @@
 { "businessName": "", "price": "₹3,000", "offer": "Buy 1 Get 1 Free", "phone": "" }
 ```
 
-The videos, `/test-assets`, `/out` and `.env.local` exist only on this Mac. **GitHub is not a backup of them.**
+The videos, `/test-assets`, `/worker/assets/music`, `/out` and `.env.local` exist only on this Mac. **GitHub is not a backup of them.**
 
 ## 1. What it is and who it is for
 
@@ -42,81 +55,102 @@ For the MVP the app's owner is the only user. They visit clients, upload from th
 
 ## 2. Architecture and data flow
 
-**Today:** everything runs on the Mac. Files are read from `/test-clips` and `/test-assets`, small copies go to Sarvam, Gemini and Claude, and the result is written to `/out`.
-
-**Planned for Phases 4 and 5:**
-
 ```
-Phone / laptop browser ---- video, photos (signed URLs) ----+
-        |                                                   |
-        v                                                   v
-Next.js web app  ------>  Supabase                    Cloudflare R2
-(local, then Vercel)      (login, data, job queue)    (all files)
-                                ^                           ^
-                                |                           |
-                          Worker on the Mac ----------------+
+Phone / laptop browser ---- video, photos (links with a time limit) ----+
+        |                                                               |
+        v                                                               v
+Next.js web app  ------>  Supabase                               Cloudflare R2
+(this Mac, later Vercel)  (login, data, job queue)               (all files, private)
+                                ^                                       ^
+                                |                                       |
+                          Worker on the Mac ----------------------------+
                           FFmpeg, Remotion
                                 |
                                 v
                           Sarvam, Gemini, Claude
 ```
 
-1. The browser uploads files straight to R2 with short-lived signed URLs.
-2. The web app creates a job row in Supabase.
-3. The worker claims the job, processes it, and uploads the result to R2.
-4. The browser shows progress and then the finished reel.
+1. The browser sends the files straight to R2, with links that work for one file and a limited time. Files over 8 MB go in parts, so a lost connection repeats one part and not the whole file. Uploads go on while you look at other pages of the app.
+2. "Make my reel" puts the reel into the queue. The queue is the table `reels` in Supabase.
+3. The worker takes the reel, gets its files, makes the reel with the pipeline in section 6 and stores the result in R2.
+4. The page asks every 2 seconds how far it is, and then shows the reel.
 
-The web app never processes video. The worker makes only outgoing connections, so no tunnel is needed. The Mac must be on, awake and online.
+The web app never processes video. The worker makes only outgoing connections, so no tunnel is needed. The Mac must be on, awake and online. The command line works without Supabase and R2: files come from `/test-clips` and `/test-assets`, the result goes to `/out`.
+
+Who gets which keys:
+
+| Program | Keys |
+| --- | --- |
+| Browser | None. It only gets links with a time limit. The login is in cookies that scripts cannot read |
+| Web app | The two `NEXT_PUBLIC_SUPABASE_...` and the four `R2_...` values. Not the secret Supabase key, no AI key |
+| Worker | All |
+| One reel being made (its own process) | Only the AI keys. For corrections not even those, so a paid call is impossible |
 
 ## 3. Folder structure
 
 ```
-/worker/src             the video pipeline and all commands
+/web                    the web app (Next.js): app = pages, components, lib = login, data, uploads
+/worker/src             the video pipeline, all commands, and the worker for the web app
 /worker/remotion        what is drawn on the video: template, captions, fonts, colours, movements
 /worker/remotion/parts  reusable animated parts: hook title, price tag, offer badge, end card ...
-/worker/test            automatic tests
 /worker/assets/models   two small local models: voice detector, face detector
-/worker/assets/music    empty, planned for music in Phase 4
-/shared                 edit plan form (plan.ts) and API prices (prices.ts)
-/web                    empty, for the Next.js app in Phase 4
-/supabase/migrations    empty, for the database in Phase 4
+/worker/assets/music    music for the web app with its licence notes (not in Git)
+/shared                 used by both sides: edit plan form (plan.ts), API prices (prices.ts), caption lines (pages.ts),
+                        what a reel is and all limits (reels.ts), file store (storage.ts)
+/supabase/migrations    the database, run once in the SQL Editor of Supabase
+/scripts                npm run dev and npm run check
+/web/test  /worker/test  /shared/test  /supabase/test    automatic tests
 /test-clips             raw videos (not in Git)
 /test-assets            logo, products, music, brand.json (not in Git)
-/out                    finished reels; /out/cache holds paid AI answers (not in Git)
+/out                    finished reels; /out/web = working files of the web app; /out/cache = paid AI answers (not in Git)
 PROJECT.md  CLAUDE.md  .env.example  .gitignore
 ```
 
-One repository using npm workspaces. One `.env.local` in the root is used by the worker, and later by the web app too.
+One repository using npm workspaces. One `.env.local` in the root is used by everything. `npm run dev` hands the web app only the six values it needs.
 
-## 4. Pages (planned, Phase 4)
+## 4. Pages
 
 | Page | What it does |
 | --- | --- |
-| `/login` | Email and password. No sign-up. Every other page needs login |
-| `/` | Editor online/offline, "Make new reel", recent reels, Retry for failed ones |
-| `/new` | Business, video (MP4/MOV, max 3 min and 500 MB), 0-6 photos, price, offer, language, captions, style, music |
-| `/reels/[id]` | Progress, then player, before/after, share, download, fix and re-render, closed "Details" with time and cost |
-| `/businesses` | Name, logo, brand colour, phone/WhatsApp, address, default language |
+| `/login` | Email and password. No sign-up. Every other page needs the login |
+| `/` | All reels with picture and status, "New reel", editor online/offline, how many reels were made today |
+| `/new` | Video (MP4 or MOV, up to 3 minutes and 500 MB), business, up to 6 product photos (also HEIC), price, offer, main language, template, music. Shows the upload of each file. "Make my reel" can be pressed before the uploads are finished |
+| `/reels/[id]` | Live progress. Then Before/After player, Share, Download, notes, music credit, corrections and the AI cost. When it stopped: the reason in plain words, and Retry |
+| `/businesses` | Name, logo, phone and main language, saved once and used in every reel |
 
-Designed for a 390 px wide phone first. Large buttons, simple words, light theme, one accent colour.
+Designed for a phone first and checked from 320 to 1280 px wide. Light theme, one accent colour, Poppins for headings.
 
-## 5. Database (planned, Phase 4)
+**Corrections** on the reel page: tap a word to change it, empty it to hide it. Doubtful words are marked with the reason. The play button next to a line plays only that line. Price, offer, business name and phone can be changed too. Nothing is translated or corrected by itself. A word can have up to 60 letters.
 
-Row level security on every table.
+## 5. Database
 
-- `businesses`: id, owner_id, name, logo_key, brand_color, phone, address, default_language, created_at
-- `reels`: id, owner_id, business_id, status, progress, raw_video_key, photo_keys, price, offer, language, caption_script, style, music_on, transcript, analysis, edit_plan, output_key, thumbnail_key, error_message, attempts, created_at, updated_at
-  - extra columns: `cut_video_key` (re-render needs it after raw footage is deleted), `cut_list` (which parts were kept), `music_track`, `claimed_at` (to detect stuck jobs), `job_type` (`full` or `rerender`)
-- `cost_logs`: id, reel_id, service, units, estimated_cost_inr, created_at
-- `worker_status`: id, last_seen_at
+`supabase/migrations/0001_reels.sql`, run once by hand. Five tables, all with Row Level Security: a user sees only their own lines, and nobody sees anything without a login.
 
-Statuses: `uploading, queued, preparing, transcribing, analysing, planning, rendering, done, failed`.
+| Table | Holds |
+| --- | --- |
+| `businesses` | Name, phone, logo, main language |
+| `reels` | Details as typed, names of the files in R2, place in the queue, result, words and plan for corrections |
+| `cost_logs` | One line for each paid AI answer. Stays when a reel is deleted |
+| `worker_status` | When the worker was last heard from. "Editor online" = in the last 45 seconds |
+| `settings` | The daily limit |
 
-The worker claims jobs with a SQL function (`FOR UPDATE SKIP LOCKED`), sends a heartbeat every 15 seconds, runs one job at a time and resets stuck jobs. Maximum 3 attempts.
+A user can only open an empty reel. Everything after that goes through three functions that check first: `submit_reel` (files, business, daily limit), `fix_reel` (corrections) and `retry_reel`.
+
+Statuses: `uploading`, `queued`, `working`, `done`, `failed`.
+
+**The queue**
+
+- `claim_reel` gives the oldest waiting reel to one worker (`FOR UPDATE SKIP LOCKED`), so no reel is made twice at the same time. One worker makes one reel after the other.
+- The worker reports every 2 seconds while it works. When it is silent for 2 minutes, the reel is given out again. At most 3 tries.
+- Each claim has a new secret number. A worker that has lost its claim stops and cannot change the reel any more.
+- A busy AI service is tried again after 3 minutes and a crash after 20 seconds, but never by itself when the useless answer was already paid for. Everything else stops at once and says why.
+- A reel that takes more than 30 minutes is stopped. Ctrl+C gives the reel back to the queue, which does not count as a try.
+
+**Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts.
 
 ## 6. Pipeline
 
-This is what `npm run reel` does, in order. "Paid" steps use an outside service; all others run free on the Mac.
+This is what `npm run reel` and the web app do, in order. "Paid" steps use an outside service; all others run free on the Mac.
 
 | Step | What happens | Who does it |
 | --- | --- | --- |
@@ -134,7 +168,31 @@ This is what `npm run reel` does, in order. "Paid" steps use an outside service;
 
 Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying. Gemini has one backup model, see "When Gemini is busy".
 
-Planned for Phase 4: thumbnail, upload, "done" status, deleting old files, and continuing a failed job from the failed step.
+### Reels from the web app (Phase 4)
+
+The worker uses the same steps. Files in `/worker/src`:
+
+| File | Job |
+| --- | --- |
+| `worker.ts` | Takes reels from the queue, gets and stores the files, saves result and costs, cleans up once an hour |
+| `job.ts` | Makes one reel in its own process, so it can be stopped completely together with its FFmpeg and Chrome |
+| `web-files.ts` | Makes phone photos ready (HEIC, turned, wide colours), makes the small "before" video and the thumbnail |
+| `pieces.ts` | Keeps the drawn video in pieces of 2 seconds. After a correction only the pieces that changed are drawn again. Also used by `npm run rerender` |
+| `plain.ts` | Errors in plain words, and whether trying again makes sense |
+
+What is kept, and for how long:
+
+| Files | Deleted after |
+| --- | --- |
+| Raw video in R2 and on the Mac | 7 days (`RAW_RETENTION_DAYS`) |
+| Cut video, photos, logo copy and "before" video in R2 | 30 days (`CUT_RETENTION_DAYS`). No corrections after that |
+| Finished reel and its thumbnail in R2 | Never |
+| Uploads that were never sent | 1 day |
+| Working files on the Mac, `/out/web/<reel>`, about 250 MB each | 3 days without use. A later correction gets the cut video from R2 again, which takes longer |
+
+The clean-up runs while the worker is on. The details of an error are in `/out/web/<reel>/log.txt`. When a correction leaves no room for a graphic, the web app leaves it out and says so; the command line stops and explains instead.
+
+### Layout
 
 Upright video is scaled and centred on the face. Landscape video sits over a blurred background.
 
@@ -181,7 +239,7 @@ The JSON file holds times in seconds of the original video.
 | `sarvam.ts` | Sends speech in parts under 28 s, tries again when Sarvam is busy, sample words for `MOCK_AI=true` |
 | `listen.ts` | Remembers each transcript in `/out/cache`, so the same clip is never paid for twice |
 | `transcript.ts` | Missing word times, protecting words, removing fillers, moving times |
-| `pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at sentence ends and at pauses, also pauses that were cut out |
+| `/shared/pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at sentence ends and at pauses, also pauses that were cut out |
 | `captions.ts` and `/worker/remotion` | Draws the video; the sound is copied unchanged |
 | `sarvam-test.ts` | `npm run sarvam-test`: compares 3 language settings in both scripts on one clip |
 
@@ -224,6 +282,7 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | `cost.json` | What each service cost for this reel, and the seconds of the last run |
 | `analysis.json`, `state.json`, `cut.mp4`, `cut.json` | Needed for a re-render, do not change |
 | `graded-<code>.mp4` | The cut video with corrected colours, kept so that a re-render can skip that step. Made again by itself when the cut or the colours change, or when it is deleted |
+| `pieces/` | The drawn video in pieces of 2 seconds, so that a correction draws only what changed. Can be deleted at any time |
 
 `npm run rerender -- <name>` draws it again from these files, `brand.json` and the photos. It removes the keys from memory first, so it cannot call a paid service. A full run keeps old `words.txt` and `edit.json` as `...-before-<date>`. All AI answers are remembered in `/out/cache`.
 
@@ -296,7 +355,7 @@ Colours come from the logo (`theme.ts`). Movements are in `motion.ts`. Plans wit
 
 Checked on 2026-12-22. Prices change, so check again before relying on them.
 
-Sarvam, Gemini and Claude are in use today. Supabase, R2 and Vercel are planned.
+All are in use, except Vercel, which is planned for Phase 5.
 
 | Service | Use | Why | Price seen |
 | --- | --- | --- | --- |
@@ -314,12 +373,13 @@ Odia's Sarvam language code is `od-IN`. Automatic detection is `unknown`.
 
 ### What a reel costs
 
-Real numbers from `cost.json`, at Rs 92.4 per dollar. Tax is not included.
+Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 18% GST. For Gemini and Claude any tax comes on top.
 
 | Reel | Raw clip | Sarvam | Gemini | Claude | Total |
 | --- | --- | --- | --- | --- | --- |
 | First clip (Odia) | about 25 s | Rs 0.43 | Rs 2.68 | Rs 2.50 | **Rs 5.61** |
 | Second clip (Hindi) | 33 s | Rs 0.63 | Rs 3.92 | Rs 3.88 (two tries) | **Rs 8.42** |
+| Second clip again, made in the web app | 33 s | Rs 0.63 | Rs 4.05 | Rs 4.03 (two tries) | **Rs 8.70** |
 
 - Expect about Rs 6 to 9 for a 30 second clip. A re-render costs nothing.
 - Claude costs about Rs 2 to 2.50 per try, and gets a second try when its first plan breaks a rule.
@@ -343,30 +403,78 @@ Measured on this Mac on 2026-12-22 with the second clip (33 s), old and new prog
 - Most of the remaining time (about 32 s) is the drawing of 988 pictures by Remotion.
 - Tested and not worth it: more pictures at the same time (slower), Remotion's newer video part (14% slower), a smaller blurred strip, more encoder threads (no gain).
 
+In the web app, same clip as an iPhone HDR file (25 MB), measured on 2026-12-22 and 23 from the press of the button:
+
+| What | Time |
+| --- | --- |
+| Upload of the video | 16 s, depends on the connection |
+| Whole new reel with sample answers, so without waiting for the AI services | 112 s |
+| Retry with the real AI services, when words and languages were already paid for and remembered | 145 s |
+| Corrections: a word or two and the price | 32 to 33 s, Rs 0 |
+| The same after the working files on the Mac were deleted | 79 s |
+
+A completely new reel on a busy day at Google therefore takes about 4 minutes plus the upload (added up: 145 s, and 80 s for the languages; not measured in one go).
+
 Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 4.3.5, Zod 4.6.7.
 
 ## 8. Setup and environment variables
 
-`.env.example` has only the names, with the usual values explained in comments. Real values go in `.env.local`, which is never in Git. `SILENCE_...` settings change `npm run cut` and `npm run captions` only; `npm run reel` always uses the normal preset. The retention, Supabase and R2 names are not used by any code yet.
+`.env.example` has only the names, with the usual values explained in comments. Real values go in `.env.local`, which is never in Git.
 
-Names: `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
+| Names | For |
+| --- | --- |
+| `MOCK_AI` | `true` = sample answers, free |
+| `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | AI services. Worker only |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Web app and worker |
+| `SUPABASE_SECRET_KEY` | Worker only. It can see and change everything |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Web app (server side) and worker |
+| `DAILY_REEL_LIMIT`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS` | Limits of the web app. Read by the worker when it starts |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | Where FFmpeg is |
+| `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB` | Only `npm run cut` and `npm run captions` |
+| `APP_URL` | Only `npm run check`: the address of the web app |
+
+### Settings by hand for the web app
+
+`npm run check` shows which of these are still open.
+
+1. **Cloudflare**, R2 object storage, your bucket, Settings, CORS Policy, "Add CORS policy", tab JSON. Paste this and save. It allows the browser to send files from this address (Phase 5 adds the live address):
+   ```json
+   [{"AllowedOrigins":["http://localhost:3000"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedHeaders":["Content-Type"],"ExposeHeaders":["ETag","Content-Length"],"MaxAgeSeconds":3600}]
+   ```
+   Leave "Public access" of the bucket off.
+2. **Supabase**, Authentication, Sign In / Providers: turn off "Allow new users to sign up". Leave Email on.
+3. **Supabase**, Authentication, Users, "Add user", "Create new user": email and a strong password, tick "Auto Confirm User".
+4. **Supabase**, SQL Editor, "New query": paste everything from `supabase/migrations/0001_reels.sql` and press Run. Only once. It is all or nothing: after an error nothing has changed.
 
 From zero on a Mac:
 
 1. Install Node.js 24 and Homebrew.
 2. `brew install ffmpeg-full` (the normal `ffmpeg` build lacks the `zscale` filter needed for HDR phone video).
-3. `cp .env.example .env.local` and fill in the values. `npm run cut` needs no keys. `npm run reel` needs the Sarvam, Gemini and Claude keys and `MOCK_AI=false`.
+3. `cp .env.example .env.local` and fill in the values. `npm run cut` needs no keys. `npm run reel` needs the Sarvam, Gemini and Claude keys. The web app needs all of them.
 4. `npm install`
+5. For the web app: the settings by hand above, music with its licence note in `/worker/assets/music`, then `npm run check`.
+
+On Linux the worker also needs `pkill` (package `procps`).
 
 Checklist by phase:
 
 - [x] Phase 1: test clips in `test-clips` (two so far; an iPhone HDR clip and a clip filmed in a shop are still wanted)
 - [x] Phase 2: Sarvam key in `.env.local`, and `MOCK_AI=false`
 - [x] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
-- [ ] Phase 4: Supabase project and one user, public sign-ups off; R2 subscription, private bucket, API token
+- [x] Phase 4: Supabase project, R2 bucket, all values in `.env.local`
+- [ ] Phase 4: the four settings by hand above
 - [ ] Phase 5: Vercel account
 
 ## 9. Run, test, deploy
+
+```
+npm run dev                                                # web app and worker together, real AI (about Rs 6-9 per reel)
+MOCK_AI=true npm run dev                                   # the same with sample answers, free
+npm run check                                              # is everything set up? free
+npm run worker                                             # only the worker (needed in Phase 5)
+```
+
+Without the web app:
 
 ```
 npm run cut -- "test-clips/my video.mp4"                   # normal
@@ -383,9 +491,9 @@ npm test                                                   # automatic tests
 npm run typecheck
 ```
 
-Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points to `ffmpeg-full`. FFmpeg 7 or newer is needed.
+Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points to `ffmpeg-full`. FFmpeg 7 or newer is needed. The database tests run the real SQL file in a small Postgres inside the test (PGlite), without any connection to Supabase.
 
-Planned: `npm run dev` starts web and worker; a second command starts only the worker under `caffeinate`. Only `/web` is deployed to Vercel.
+`npm run dev` can only be opened on this Mac (`localhost`), not from the phone. Planned for Phase 5: one command that starts only the worker and keeps the Mac awake (`caffeinate`). Only `/web` is deployed to Vercel.
 
 ## 10. Decisions and reasons
 
@@ -396,7 +504,7 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | Paths to FFmpeg come from env | `ffmpeg-full` is not on the normal path, and Linux paths differ |
 | New Supabase key types | Supabase is retiring the old `anon` and `service_role` keys in early 2027 |
 | Analyse before cutting | One cut instead of two |
-| Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable. The cleanup command comes in Phase 4 |
+| Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable |
 | Product cut-out by our own code | Free and private; works only on plain backgrounds, and refuses instead of showing a bad edge |
 | Poppins font | Drawn for Latin and Devanagari together, open licence (SIL OFL), looks more modern than Noto Sans |
 | Stills before the full render | Layout faults are found in 10 to 20 s instead of a minute |
@@ -412,11 +520,21 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | Uploads in parts | A dropped mobile connection does not restart a 500 MB upload |
 | TypeScript 6.0.3 | Tested 2026-12-22: Next.js 16.5.3 and Remotion 4.0.551 both install and build cleanly with it |
 | Node.js runs the TypeScript files directly | No build step. Needs Node 24 |
+| The queue is a table in Supabase | No extra service. A reel and its place in the queue can never disagree |
+| The browser never talks to Supabase. The login is in cookies that scripts cannot read | Fewer ways to steal a login, and the rules are in one place |
+| The page asks for news (every 2, 4 or 20 seconds) | Simpler than a permanent connection, and works in every mobile network |
+| Each reel is made in its own process | It can be stopped completely, and a crash does not take the worker down |
+| The drawn video is kept in pieces of 2 seconds | After a correction only the changed seconds are drawn again (idea 4 of the speed list) |
+| The web app has no secret Supabase key | It acts as the logged-in user, so a mistake in a page cannot show data of someone else |
+| Own small code for R2 on top of `aws4fetch` | Only a few questions are needed; the official AWS package is many times larger |
 
 ## 11. Known issues and next steps
 
 **To decide or check by the owner**
 
+- **The four settings in section 8.** Without them the web app cannot start working.
+- Watch `/out/phase4-test/reel.mp4`, the first reel made in the browser with the real AI services. The word "Lane" is marked as doubtful there.
+- **When Gemini is busy:** accept the wait, or pay about Rs 3 to 4 more per reel for Google's "priority" lane? See "Known problems".
 - Second reel: the video shows one blue cloth, the photo a stack of 12 handkerchiefs. Do Rs 3,000 and Buy 1 Get 1 Free fit that stack?
 - Second reel: the speaker says the details are below, but name and phone are empty. Put them in the Instagram caption.
 - Doubtful words are marked `CHECK` in `/out/final-test/words.txt`. Also check the spelling of the place name there.
@@ -427,19 +545,24 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 
 **Known problems**
 
+- **The web app has not run with the real Supabase project yet**, because its settings were still open on 2026-12-23. Login, rules and queue were tested on this Mac with a stand-in that uses the same kind of database and the real SQL file. R2 and the AI services were the real ones.
+- Until Phase 5 the web app can only be opened on this Mac.
+- A finished reel has about 40 MB for 35 seconds. That is a lot for mobile data. Planned for Phase 6: a lighter file for watching, the full one for download.
+- Which music is used cannot be chosen in the web app, only on or off.
+- Old browsers may show no preview for a HEIC photo or an HEVC video. The reel itself is not affected.
 - When the face fills the picture, there is little room for graphics, so the price and offer below the chin are small. Hold the phone further away.
 - Hindi with English is proven on the second clip. Hindi mixed into Odia has **not been proven yet**.
 - The first clip has almost no free room at the start, so the hook touches the beard there.
 - The program only warns when the product in the video differs from the photo.
 - The AI plan varies between runs. For the second clip, the product scene was shortened and the place card added by hand in `edit.json`.
-- Google's Gemini was overloaded on 2026-12-22. The main model (3.8 Flash) refused every time. The backup (3.6 Flash) gave all real answers, but refused once too. When both refuse, wait a few minutes and run the same command again; answers that were already paid for are used again.
+- Google's Gemini was overloaded on 2026-12-22. The main model (3.8 Flash) refused every time. The backup (3.6 Flash) gave all real answers, but refused once too. Late in the evening both refused the video question three times within 10 minutes (nothing billed). After 10 minutes of rest one press on Retry was enough: the backup answered in 33 seconds. When both refuse, wait a few minutes and run the same command again, or press Retry in the web app; answers that were already paid for are used again. This is a lack of room at Google that hits all customers, not a limit of our account. Two ideas, to be decided by the owner: (1) when both refuse three times, make the reel without Gemini's look at the video, and say so on the page; (2) Google's "priority" lane: such requests are not turned away when it is busy. It works with both of our models and is one extra word in the request (`service_tier`), but Gemini then costs 75 to 100% more, about Rs 3 to 4 per reel (Google's page "Priority inference", in preview, read on 2026-12-23).
 - The answer in pieces is proven with the backup model only, because the main model refused. Both use the same connection.
 - Noise reduction can differ very slightly between two runs of the same clip (seen once in 5 runs, about 44 dB below the voice, so it should not be audible). It was already so before. A re-render always uses the saved sound.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
 - Each reel now needs more disk space: about 167 MB instead of 65 MB for a 33 s clip (cut video 58 MB, colour-corrected video 68 MB, finished reel 41 MB). `graded-<code>.mp4` can be deleted at any time.
-- The template has only been tested with one photo at a time, one logo and upright videos.
+- With real AI answers the template has only been tested with one photo at a time, one logo and upright videos. Two photos were tried with sample answers.
 - If the speaker says another price than `brand.json`, the program only warns. The owner must decide.
-- Only two real clips have been tested. Both are quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
+- Only two real clips have been tested. Both are quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases and HEIC photos were tested with generated or altered files, not with real ones from an iPhone.
 - In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
 - Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
 - An upright 9:16 video has little spare picture, so a face near the edge moves towards the centre but does not reach it.
@@ -449,13 +572,9 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 
 ### Next steps
 
-1. The owner watches `/out/final-test/reel.mp4` and corrects words or details.
-2. **Phase 4, on this Mac:** the web app (Next.js) with login and pages; **Supabase** for login, database and job queue; **Cloudflare R2** for videos and photos, private, with short-lived links; the worker picks up jobs from the queue. Also in this phase:
-   - After a word correction, draw only the seconds that changed instead of the whole reel (postponed by the owner on 2026-12-22 until the web app).
-   - Do not upload `graded-<code>.mp4`; the worker can make it again. Delete it together with the cut video when the time for keeping customer videos is over.
-   - The free 10 GB of R2 now holds fewer cut videos, because they are about 1.8 times larger.
-3. **Phase 5:** put the web app on **Vercel** and test it on a phone with mobile data. The worker stays on the Mac, because video work must never run on Vercel.
-4. **Phase 6:** the other two templates, correcting words in the browser, polish.
+1. The owner does the four settings in section 8, runs `npm run check` and `npm run dev`, and makes a first reel in the browser.
+2. **Phase 5:** put the web app on **Vercel**, add the live address to Supabase and R2, one command that keeps the Mac awake while the worker runs, and a test on the phone with mobile data. The worker stays on the Mac, because video work must never run on Vercel.
+3. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client.
 
 ### Phases
 
@@ -465,9 +584,9 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | 1 (built) | Command line: video in, pauses removed, 9:16 MP4 out | No chopped words on test clips |
 | 2 (built) | Sarvam transcript and Remotion captions | Hindi, Hinglish and Odia captions are correct |
 | 3 (built, owner to approve the reel) | Gemini, Claude plan, photos, logo, music, one template | The reel is postable |
-| 4 | Web app, Supabase, R2, job queue, all pages | A reel can be made from the browser |
+| 4 (built, to be tried with the real Supabase) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
 | 5 | Vercel and phone testing on mobile data | Works from the phone away from home |
-| 6 | Other two templates, re-render editing, polish | Ready to show a client |
+| 6 | Other two templates, polish | Ready to show a client |
 
 ### Later (not in the MVP)
 
@@ -485,3 +604,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Final end-to-end test with a Hindi clip. New look: reusable animated parts, product and logo cut-out, price tag, offer badge, large words, punch and slow zooms, sliding caption pill, end card, own sound effects, Poppins. New plan form (old plans still work), `--language`, `--photo`, `--stills`, `--words-only`. Graphics placed by the real chin position. Remarks after the message are cut | Owner found the last style too basic | `worker/`, `shared/plan.ts`, `package-lock.json`, `PROJECT.md` |
 | 2026-12-22 | Documents brought up to date with Phase 3: "Start here", where files go, real pipeline order, cost per reel, known problems, next steps. `.env.example` now has names only, with usual values in comments. No program code changed | Owner request, so the project can be understood later | `PROJECT.md`, `CLAUDE.md`, `.env.example` |
 | 2026-12-22 | Faster with the same picture quality: fast encoder setting with a higher quality level for the cut and the finished video; colour-corrected video kept between re-renders. Gemini: answers arrive in pieces, `GEMINI_TIMEOUT_SECONDS` added, the backup is asked once when the main model is busy or silent, a busy model is left alone for 10 minutes, and model, cost, time and reason are printed and saved. Settings are checked before anything is paid | Owner approved speed ideas 1 to 3 (idea 4, drawing only changed seconds, waits for the web app) and wanted no long waits for a busy model | `worker/src/gemini.ts`, `reel.ts`, `grade.ts`, `render-reel.ts`, `render.ts`, `captions.ts`, `ffmpeg.ts`, `worker/test/`, `.env.example`, `PROJECT.md` |
+| 2026-12-23 | **Phase 4: the web app on this Mac.** Pages for login, reels, new reel, one reel, and businesses. Database with Row Level Security and a job queue. Private files in R2 with links that run out, uploads in parts. A worker that takes each job once, takes over stuck ones and deletes old files. iPhone HDR video and HEIC photos. Corrections draw only the changed seconds. Costs per reel, daily limit. New commands `dev`, `worker` and `check`, new settings `DAILY_REEL_LIMIT` and `APP_URL`. Errors in plain words in the whole pipeline. Tests also cover the database, uploads and stopping a job | Owner request, Phase 4 | `web/`, `supabase/`, `scripts/`, `shared/`, `worker/src/worker.ts`, `job.ts`, `pieces.ts`, `plain.ts`, `web-files.ts`, smaller changes in most files of `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |

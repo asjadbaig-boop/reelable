@@ -1,4 +1,5 @@
 import { RATE } from "./ffmpeg.ts";
+import { Plain } from "./plain.ts";
 import type { Range } from "./ranges.ts";
 import { sarvamCostInr } from "../../shared/prices.ts";
 import { fillMissingTimes, type RawWord, type Word } from "./transcript.ts";
@@ -37,7 +38,7 @@ const EXPLAIN: Record<number, string> = {
 
 async function callOnce(wav: Buffer, o: { model: string; mode: Mode; language: string }) {
   const key = process.env.SARVAM_API_KEY;
-  if (!key) throw new Error("No Sarvam key found. Put SARVAM_API_KEY in .env.local.");
+  if (!key) throw new Plain("No Sarvam key found. Put SARVAM_API_KEY in .env.local.");
   const base = process.env.SARVAM_BASE_URL || "https://api.sarvam.ai";
   for (let attempt = 1; ; attempt++) {
     const form = new FormData();
@@ -55,7 +56,7 @@ async function callOnce(wav: Buffer, o: { model: string; mode: Mode; language: s
     } catch (e) { detail = e instanceof Error ? e.message : String(e); }
     // Only try again when waiting can help: no connection, too many requests, server trouble.
     const temporary = status === 0 || status === 429 || status >= 500;
-    if (!temporary || attempt === 3) throw new Error(EXPLAIN[status] ?? `Sarvam failed (${status || "no connection"}): ${detail}`);
+    if (!temporary || attempt === 3) throw new Plain(EXPLAIN[status] ?? `Sarvam, the speech service, ${temporary ? "does not answer right now. Try again in a few minutes" : "refused this recording"}.\nSarvam failed (${status || "no connection"}): ${detail}`, { again: temporary });
     await new Promise((r) => setTimeout(r, Number(process.env.SARVAM_RETRY_MS ?? 2000) * attempt));
   }
 }
@@ -69,7 +70,7 @@ export async function transcribe(
   for (const c of chunks) {
     const r = await callOnce(wavPart(audio, c), { model, ...o });
     const timed = r.words ?? [];
-    if (r.transcript.trim() && timed.length === 0) throw new Error("Sarvam returned text without word times.");
+    if (r.transcript.trim() && timed.length === 0) throw new Plain("Sarvam, the speech service, sent words without their times. Try again in a few minutes.");
     for (const w of fillMissingTimes(timed, c.end - c.start))
       if (w.text.trim()) words.push({ text: w.text.trim(), start: w.start + c.start, end: w.end + c.start });
     texts.push(r.transcript.trim());
