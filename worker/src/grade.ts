@@ -1,5 +1,9 @@
 // Light colour correction. Product photos are never touched, only the video.
+import { existsSync } from "node:fs";
+import { constants, copyFile, readdir, readFile, rename, rm } from "node:fs/promises";
+import path from "node:path";
 import type { Grade } from "../../shared/plan.ts";
+import { hash } from "./cache.ts";
 import type { FacePoint } from "./face.ts";
 import { ffmpeg } from "./ffmpeg.ts";
 
@@ -46,9 +50,20 @@ export function gradeFilter(g: Grade): string {
     `scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format=yuv420p,eq=saturation=${g.saturation}`;
 }
 
-export async function applyGrade(input: string, output: string, g: Grade) {
-  await ffmpeg(["-i", input, ...(g.on ? ["-vf", gradeFilter(g)] : []), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "13",
-    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", output]);
+/** Puts the corrected video at `output`. It is also kept next to the cut video as graded-<code>.mp4, and used again
+ *  until the cut video or the colours change. Returns true when the kept one was used. */
+export async function gradedVideo(cut: string, g: Grade, output: string): Promise<boolean> {
+  const how = [...(g.on ? ["-vf", gradeFilter(g)] : []), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "13",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+  const dir = path.dirname(cut), name = `graded-${hash(await readFile(cut), ...how)}.mp4`, kept = path.join(dir, name), again = existsSync(kept);
+  if (!again) {
+    // Finished under another name first, so a stopped run never leaves half a video behind.
+    const part = path.join(dir, `part-${name}`);
+    try { await ffmpeg(["-i", cut, ...how, part]); await rename(part, kept); } finally { await rm(part, { force: true }); }
+    for (const f of await readdir(dir)) if (/^graded-[0-9a-f]{24}\.mp4$/.test(f) && f !== name) await rm(path.join(dir, f));
+  }
+  await copyFile(kept, output, constants.COPYFILE_FICLONE);
+  return again;
 }
 
 /** Top row before, bottom row after, at the given seconds. */

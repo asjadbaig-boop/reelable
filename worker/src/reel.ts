@@ -14,7 +14,7 @@ import { hash, once } from "./cache.ts";
 import { cutVideo, PRESETS } from "./cut.ts";
 import { findFaces, type FacePoint } from "./face.ts";
 import { FPS, probe } from "./ffmpeg.ts";
-import { askGemini, type Usage } from "./gemini.ts";
+import { askGemini, geminiSettings, type Usage } from "./gemini.ts";
 import { measureGrade } from "./grade.ts";
 import { HeardWords, joinLanguages, languagePrompt, lettersOf, readWords, writeWords, type Phrase, type SpokenWord } from "./language.ts";
 import { listenOnce } from "./listen.ts";
@@ -36,8 +36,13 @@ const show = (p: string) => path.relative(process.cwd(), p);
 export type State = { name: string; input: string; assets: string; mock: boolean; frames: number; joins: number[];
   words: SpokenWord[]; productVisible: Range[]; faces: FacePoint[]; photos: string[]; logo: string | null };
 
-type Cost = { service: string; what: string; inr: number; paidNow: boolean };
-const usageCost = (u: Usage, paidNow: boolean): Cost => ({ service: u.service, what: `${u.what} (${u.inputTokens} in, ${u.outputTokens} out)`, inr: u.costUsd * INR_PER_USD, paidNow });
+type Cost = { service: string; what: string; inr: number; paidNow: boolean; seconds?: number; note?: string };
+/** Shows which model answered and what it cost, and keeps the same for cost.json. */
+function usageCost(u: Usage, paidNow: boolean): Cost {
+  const inr = u.costUsd * INR_PER_USD, took = u.seconds === undefined ? "" : ` in ${u.seconds} s`;
+  console.log(`    ${u.service}, ${u.what}: Rs ${inr.toFixed(2)}${paidNow ? took : " (saved answer, not paid again)"}`);
+  return { service: u.service, what: `${u.what} (${u.inputTokens} in, ${u.outputTokens} out)`, inr, paidNow, seconds: u.seconds, note: u.note };
+}
 
 /** Phrases for the second hearing: speech with a pause of 0.25 s or more on both sides. */
 function phrasesOf(speech: Range[], seconds: number): Range[] {
@@ -52,8 +57,10 @@ class Finished extends Error {}
 async function make(input: string, name: string, assetsDir: string, { keepAll, main, photos: chosen, wordsOnly, stills }: Options) {
   const began = Date.now();
   const mock = process.env.MOCK_AI === "true";
-  if (!mock) for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"])
-    if (!process.env[k]) throw new Error(`${k} is missing in .env.local.`);
+  if (!mock) {
+    for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) if (!process.env[k]) throw new Error(`${k} is missing in .env.local.`);
+    geminiSettings();
+  }
   const dir = path.join(root, "out", name), costs: Cost[] = [];
   // Never lose the owner's corrections.
   const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");

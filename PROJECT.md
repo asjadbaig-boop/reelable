@@ -132,7 +132,7 @@ This is what `npm run reel` does, in order. "Paid" steps use an outside service;
 | 10. Draw | 1080x1920, 30 fps, with captions and graphics | Remotion |
 | 11. Sound | Voice, quiet music, sound effects | FFmpeg and own code |
 
-Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying.
+Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying. Gemini has one backup model, see "When Gemini is busy".
 
 Planned for Phase 4: thumbnail, upload, "done" status, deleting old files, and continuing a failed job from the failed step.
 
@@ -223,13 +223,14 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | `before-after.jpg` | Colour: top row before, bottom row after |
 | `cost.json` | What each service cost for this reel, and the seconds of the last run |
 | `analysis.json`, `state.json`, `cut.mp4`, `cut.json` | Needed for a re-render, do not change |
+| `graded-<code>.mp4` | The cut video with corrected colours, kept so that a re-render can skip that step. Made again by itself when the cut or the colours change, or when it is deleted |
 
 `npm run rerender -- <name>` draws it again from these files, `brand.json` and the photos. It removes the keys from memory first, so it cannot call a paid service. A full run keeps old `words.txt` and `edit.json` as `...-before-<date>`. All AI answers are remembered in `/out/cache`.
 
 | Code | Job |
 | --- | --- |
 | `reel.ts` | Runs the steps in order |
-| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, backup model when busy) and the video question. Small copies are sent |
+| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, waiting limit, backup model) and the video question. Small copies are sent |
 | `planner.ts`, `/shared/plan.ts` | Claude's rules, one retry with the reasons, Zod forms |
 | `timeline.ts` | Word numbers to times; refuses plans that break the rules |
 | `layout.ts` | Places on the screen, safe area, keeping the face free |
@@ -241,6 +242,14 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 **The AI plans, our code draws.** Claude gives word numbers, never times, prices or claims. The hook can only be the owner's offer, the owner's price, or the speaker's own words. The call to action comes from a fixed list. A sound or remark after the last word of the message is cut and printed. A weak take is cut only when Gemini is at least 80% sure and Claude agrees; `--keep-all` brings it back for free.
 
 **Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
+
+**When Gemini is busy.** The main model has 20 seconds to start answering. When it is busy (error 429 or 5xx), silent, or loses the connection, the backup model is asked once. The main model is then left alone for 10 minutes, so the next questions of the same run go straight to the backup. No model gets the same question twice. When the backup fails too, the program stops and says why.
+
+- Answers arrive in pieces. The clock measures silence, not the whole answer: even after its first piece, an answer takes about 20 seconds to arrive, and longer for a longer video. A model that is working is left alone, for up to 5 minutes. A main model that goes silent for 20 seconds in the middle is stopped too.
+- The backup may be silent for up to 3 minutes, because there is no third model to ask and waiting is not billed.
+- Google does not bill a request that was refused, or stopped before its first piece. After that it "may be billed" up to the last piece (Google's billing page, 2026-12-22). The program says which of the two it was.
+- The model, its cost, its time and the reason for a switch are printed and saved in `cost.json`.
+- Settings: `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`. A model without a price in `/shared/prices.ts`, or a time limit that is not a number, is refused before anything is paid.
 
 **`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown exactly as typed.
 
@@ -293,7 +302,7 @@ Sarvam, Gemini and Claude are in use today. Supabase, R2 and Vercel are planned.
 | --- | --- | --- | --- |
 | Sarvam `saaras:v4` | Speech to text, and the second hearing | Hindi, Odia and mixed speech, word times, Latin or native script | Rs 0.49/min + GST |
 | Gemini `gemini-3.8-flash` | Language of each word, and watching the video | Accepts sound and video directly | Per 1M tokens: $0.75 in / $3.75 out until 2026-12-31, then $1.50 / $7.50 |
-| Gemini `gemini-3.6-flash` | Backup when 3.8 is overloaded | Same questions, same price | Same as 3.8 |
+| Gemini `gemini-3.6-flash` | Backup when 3.8 is busy or silent | Same questions, same price | Same as 3.8 |
 | Claude `claude-sonnet-5-6` | Edit plan | Follows a strict JSON format | Per 1M tokens: $2 in / $10 out |
 | Claude `claude-haiku-5-5` | Cheaper option | Same API | Per 1M tokens: $0.10 in / $0.50 out |
 | Remotion | Render | Video made with React, runs locally | Free for individuals and companies up to 3 employees |
@@ -315,7 +324,24 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Tax is not included.
 - Expect about Rs 6 to 9 for a 30 second clip. A re-render costs nothing.
 - Claude costs about Rs 2 to 2.50 per try, and gets a second try when its first plan breaks a rule.
 - Gemini's price doubles on 2027-01-01, which adds about Rs 3 to 4 per reel.
-- Time: about 4.5 minutes for a new 33 s clip, half of it waiting for Gemini on a busy day. The full render takes about 50 seconds.
+
+### How long it takes
+
+Measured on this Mac on 2026-12-22 with the second clip (33 s), old and new program in turns.
+
+| What | Before | Now |
+| --- | --- | --- |
+| Re-render after correcting words | 47 s | **35 s** |
+| Re-render after changing colours, or the first one of an older reel | 47 s | 44 s |
+| New reel, without waiting for Sarvam, Gemini and Claude | 70 s | **63 s** |
+| Pictures of the key moments (`--stills`) | 19 s | 10 s |
+| Gemini, language of each word, on a very busy day | 131 s | 80 s |
+
+- Gemini: both times the main model refused and the backup answered. Before, the refusal alone could take up to a minute; now it can cost 20 seconds at most (2 seconds in this test). The backup then waited 58 seconds in Google's own queue and needed 21 seconds for the answer. Our program cannot shorten that queue. A quiet day has not been measured yet.
+- Sarvam takes about 5 s and Claude about 10 s per plan.
+- A whole new reel on a very busy day: about 4.5 minutes before, about 3.5 now (added up from the parts above, not measured in one go).
+- Most of the remaining time (about 32 s) is the drawing of 988 pictures by Remotion.
+- Tested and not worth it: more pictures at the same time (slower), Remotion's newer video part (14% slower), a smaller blurred strip, more encoder threads (no gain).
 
 Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 4.3.5, Zod 4.6.7.
 
@@ -323,7 +349,7 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 
 `.env.example` has only the names, with the usual values explained in comments. Real values go in `.env.local`, which is never in Git. `SILENCE_...` settings change `npm run cut` and `npm run captions` only; `npm run reel` always uses the normal preset. The retention, Supabase and R2 names are not used by any code yet.
 
-Names: `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
+Names: `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
 
 From zero on a Mac:
 
@@ -350,7 +376,7 @@ npm run sarvam-test -- "test-clips/my video.mp4"           # compare Sarvam sett
 npm run captions -- "test-clips/my video.mp4"              # cut and add captions
 npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 6-9 for a 30 s clip)
 npm run rerender -- shop1                                  # again after corrections, free
-npm run rerender -- shop1 --stills                         # only pictures of the key moments, about 15 s
+npm run rerender -- shop1 --stills                         # only pictures of the key moments, about 10 s
 npm run reel -- "test-clips/my video.mp4" --words-only     # only the words, before paying for the rest
 MOCK_AI=true npm run reel -- "test-clips/my video.mp4"     # try with sample answers, free
 npm test                                                   # automatic tests
@@ -373,7 +399,10 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable. The cleanup command comes in Phase 4 |
 | Product cut-out by our own code | Free and private; works only on plain backgrounds, and refuses instead of showing a bad edge |
 | Poppins font | Drawn for Latin and Devanagari together, open licence (SIL OFL), looks more modern than Noto Sans |
-| Stills before the full render | Layout faults are found in 15 s instead of a minute |
+| Stills before the full render | Layout faults are found in 10 to 20 s instead of a minute |
+| Fast encoder setting (`veryfast`) with a higher quality level: cut video crf 14, finished video crf 16 | Less time, same picture. All 988 pictures were compared with an almost uncompressed version: VMAF 98.8 before and now, worst picture 92.8 before and 93.4 now. Before: `medium` with crf 19 and 18 |
+| Colour-corrected video is kept | Word corrections do not change it, so making it again wasted about 8 s per re-render |
+| Waiting limit for the first sign of an answer, not for the whole answer | Even after its first piece an answer takes about 20 s to arrive. Stopping it would pay for nothing, while stopping before the first piece is free |
 | Local face detection (YuNet) | Free, private, several looks per second |
 | Local voice detector (Silero) instead of `silencedetect` | Volume alone cannot tell a thump from a word. On the first real clip a fixed -30 dB level would have removed quiet speech |
 | Code inserts price and contact details | The AI can never change a number |
@@ -403,8 +432,11 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 - The first clip has almost no free room at the start, so the hook touches the beard there.
 - The program only warns when the product in the video differs from the photo.
 - The AI plan varies between runs. For the second clip, the product scene was shortened and the place card added by hand in `edit.json`.
-- Gemini 3.8 Flash was overloaded on 2026-12-22, so 3.6 Flash gave the real answers.
+- Google's Gemini was overloaded on 2026-12-22. The main model (3.8 Flash) refused every time. The backup (3.6 Flash) gave all real answers, but refused once too. When both refuse, wait a few minutes and run the same command again; answers that were already paid for are used again.
+- The answer in pieces is proven with the backup model only, because the main model refused. Both use the same connection.
+- Noise reduction can differ very slightly between two runs of the same clip (seen once in 5 runs, about 44 dB below the voice, so it should not be audible). It was already so before. A re-render always uses the saved sound.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
+- Each reel now needs more disk space: about 167 MB instead of 65 MB for a 33 s clip (cut video 58 MB, colour-corrected video 68 MB, finished reel 41 MB). `graded-<code>.mp4` can be deleted at any time.
 - The template has only been tested with one photo at a time, one logo and upright videos.
 - If the speaker says another price than `brand.json`, the program only warns. The owner must decide.
 - Only two real clips have been tested. Both are quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
@@ -418,7 +450,10 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 ### Next steps
 
 1. The owner watches `/out/final-test/reel.mp4` and corrects words or details.
-2. **Phase 4, on this Mac:** the web app (Next.js) with login and pages; **Supabase** for login, database and job queue; **Cloudflare R2** for videos and photos, private, with short-lived links; the worker picks up jobs from the queue.
+2. **Phase 4, on this Mac:** the web app (Next.js) with login and pages; **Supabase** for login, database and job queue; **Cloudflare R2** for videos and photos, private, with short-lived links; the worker picks up jobs from the queue. Also in this phase:
+   - After a word correction, draw only the seconds that changed instead of the whole reel (postponed by the owner on 2026-12-22 until the web app).
+   - Do not upload `graded-<code>.mp4`; the worker can make it again. Delete it together with the cut video when the time for keeping customer videos is over.
+   - The free 10 GB of R2 now holds fewer cut videos, because they are about 1.8 times larger.
 3. **Phase 5:** put the web app on **Vercel** and test it on a phone with mobile data. The worker stays on the Mac, because video work must never run on Vercel.
 4. **Phase 6:** the other two templates, correcting words in the browser, polish.
 
@@ -449,3 +484,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Caption language rule: every word in its own language and letters, doubtful words marked, `words.txt` for free corrections. Phase 3: Gemini analysis, Claude plan checked with Zod, New arrival template, `brand.json`, music, light colour correction, cost log, free re-render | Owner request, Phase 3 | `worker/`, `shared/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `CLAUDE.md`, `PROJECT.md` |
 | 2026-12-22 | Final end-to-end test with a Hindi clip. New look: reusable animated parts, product and logo cut-out, price tag, offer badge, large words, punch and slow zooms, sliding caption pill, end card, own sound effects, Poppins. New plan form (old plans still work), `--language`, `--photo`, `--stills`, `--words-only`. Graphics placed by the real chin position. Remarks after the message are cut | Owner found the last style too basic | `worker/`, `shared/plan.ts`, `package-lock.json`, `PROJECT.md` |
 | 2026-12-22 | Documents brought up to date with Phase 3: "Start here", where files go, real pipeline order, cost per reel, known problems, next steps. `.env.example` now has names only, with usual values in comments. No program code changed | Owner request, so the project can be understood later | `PROJECT.md`, `CLAUDE.md`, `.env.example` |
+| 2026-12-22 | Faster with the same picture quality: fast encoder setting with a higher quality level for the cut and the finished video; colour-corrected video kept between re-renders. Gemini: answers arrive in pieces, `GEMINI_TIMEOUT_SECONDS` added, the backup is asked once when the main model is busy or silent, a busy model is left alone for 10 minutes, and model, cost, time and reason are printed and saved. Settings are checked before anything is paid | Owner approved speed ideas 1 to 3 (idea 4, drawing only changed seconds, waits for the web app) and wanted no long waits for a busy model | `worker/src/gemini.ts`, `reel.ts`, `grade.ts`, `render-reel.ts`, `render.ts`, `captions.ts`, `ffmpeg.ts`, `worker/test/`, `.env.example`, `PROJECT.md` |

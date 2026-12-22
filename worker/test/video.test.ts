@@ -1,12 +1,13 @@
 // Makes small test videos in a temporary folder and runs the whole tool on them.
 // HDR tests need ffmpeg-full (FFMPEG_PATH); they are skipped otherwise.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { cutVideo, PRESETS } from "../src/cut.ts";
 import { ffmpeg, probe } from "../src/ffmpeg.ts";
+import { gradedVideo } from "../src/grade.ts";
 import { joinAudio } from "../src/render.ts";
 
 const envFile = path.join(import.meta.dirname, "../../.env.local");
@@ -126,6 +127,23 @@ describe("whole tool", { concurrency: 3 }, () => {
       assert.ok(close(got.grey, [128, 128, 128], 12) && close(got.skin, [198, 134, 66], 18) && close(got.light, [230, 230, 230], 25), JSON.stringify(got));
     });
   }
+
+  test("the colour-corrected video is made again only when the cut or the colours change", async () => {
+    const reel = path.join(dir, "reel"), cut = path.join(reel, "cut.mp4"), out = path.join(dir, "graded-out.mp4");
+    const g = { on: true, exposure: 1.1, contrast: 1.04, warmth: 0, saturation: 1.03 };
+    const kept = async () => (await readdir(reel)).filter((f) => f.includes("graded-"));
+    await mkdir(reel); await writeFile(path.join(reel, "graded-notes.mp4"), "the owner's own file");
+    await copyFile(await make("g1.mp4", ["-f", "lavfi", "-i", "color=gray:s=360x640:r=30:d=1"]), cut);
+    assert.equal(await gradedVideo(cut, g, out), false);
+    const first = await kept(), bright = (await frame(out, 0.5))(54, 96)[0];
+    assert.ok(bright > 135, `brightness ${bright}`);
+    assert.equal(await gradedVideo(cut, g, out), true); assert.deepEqual(await kept(), first);
+    assert.equal(await gradedVideo(cut, { ...g, exposure: 0.92 }, out), false);
+    assert.ok((await frame(out, 0.5))(54, 96)[0] < bright); assert.equal((await kept()).length, 2);
+    await copyFile(await make("g2.mp4", ["-f", "lavfi", "-i", "color=white:s=360x640:r=30:d=1"]), cut);
+    assert.equal(await gradedVideo(cut, g, out), false);
+    assert.equal((await kept()).length, 2); assert.ok((await kept()).includes("graded-notes.mp4"));
+  });
 
   test("a file that is not a video gives an error", async () => {
     const f = path.join(dir, "tone.m4a");

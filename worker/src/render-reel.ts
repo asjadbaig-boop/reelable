@@ -8,8 +8,8 @@ import type { Brand, Edit } from "../../shared/plan.ts";
 import type { NewArrivalProps } from "../remotion/new-arrival.tsx";
 import { prepareLogo } from "./assets.ts";
 import { cutOut } from "./cutout.ts";
-import { ffmpeg, FPS, probe } from "./ffmpeg.ts";
-import { applyGrade, beforeAfter } from "./grade.ts";
+import { ffmpeg, FINISHED, FPS, probe } from "./ffmpeg.ts";
+import { beforeAfter, gradedVideo } from "./grade.ts";
 import type { SpokenWord } from "./language.ts";
 import { CAPTION, END_AT, END_SECONDS, face, facePath, freeZone, LOGO, pathAt, SAFE, SWEEP, touches, videoPlace, W, zoomAt, type Box } from "./layout.ts";
 import { mixSound } from "./music.ts";
@@ -113,8 +113,9 @@ export async function renderReel(o: { root: string; dir: string; state: State; e
       await copyFile(input, path.join(pub, file)); photos.push({ file, width, height, cutout: false });
       console.log(`Product photo ${path.basename(p)}: the background could not be removed cleanly, so it is shown on a card.`);
     }
-    await applyGrade(cut, graded, edit.grade);
-    const picks = [0.12, 0.45, 0.8].map((k) => k * seconds);
+    const compare = path.join(dir, "before-after.jpg"), picks = [0.12, 0.45, 0.8].map((k) => k * seconds);
+    // The old picture shows other colours, so it goes, and the full render makes a new one.
+    if (!await gradedVideo(cut, edit.grade, graded)) await rm(compare, { force: true });
     const color = logo?.background ?? DEFAULT_COLOR;
     const tile = logo && { file: "logo.png", width: logo.width, height: logo.height, tile: logo.background !== null };
     const inputProps: NewArrivalProps = { video: "graded.mp4", speechFrames: s.frames, frames: total, pages, timeline, path: route, joins: s.joins, brand: o.brand,
@@ -144,8 +145,8 @@ export async function renderReel(o: { root: string; dir: string; state: State; e
     const cues = cuesFor(timeline, seconds, { price: !!o.brand.price, offer: !!o.brand.offer });
     if (edit.effects.on) await writeFile(fx, new Uint8Array(effectTrack(cues, total / FPS).buffer));
     await Promise.all([
-      renderMedia({ serveUrl, composition, inputProps, codec: "h264", crf: 18, muted: true, pixelFormat: "yuv420p", colorSpace: "bt709", outputLocation: silent }),
-      beforeAfter(cut, graded, picks, path.join(dir, "before-after.jpg")),
+      renderMedia({ serveUrl, composition, inputProps, ...FINISHED, outputLocation: silent }),
+      existsSync(compare) ? null : beforeAfter(cut, graded, picks, compare),
       mixSound({ voice: cut, speechEnd: seconds, total: total / FPS, music, effects: edit.effects.on ? { file: fx, volume: edit.effects.volume } : null, output: sound })]);
     const output = path.join(dir, "reel.mp4");
     await ffmpeg(["-i", silent, "-i", sound, "-map", "0:v", "-map", "1:a", "-c", "copy", "-movflags", "+faststart", output]);

@@ -106,7 +106,7 @@ export async function render(o: {
   const script = path.join(o.tmp, "graph.txt");
   await writeFile(script, graph.join(";\n"));
   await ffmpeg(["-i", o.video, ...raw, "-/filter_complex", script, "-map", "[v]", "-map", "[a1]",
-    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high", "-colorspace", "bt709",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-profile:v", "high", "-colorspace", "bt709",
     "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
     "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-movflags", "+faststart", o.output]);
   return { gainDb };

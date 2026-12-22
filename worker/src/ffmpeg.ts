@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 export const FPS = 30;
 export const RATE = 48000;
 export const SAMPLES_PER_FRAME = RATE / FPS;
+/** Remotion's settings for a finished video. "veryfast" saves time; the lower crf (better picture) makes up for it. */
+export const FINISHED = { codec: "h264", x264Preset: "veryfast", crf: 16, muted: true, pixelFormat: "yuv420p", colorSpace: "bt709" } as const;
 
 const ffmpegPath = () => process.env.FFMPEG_PATH || "ffmpeg";
 const ffprobePath = () => process.env.FFPROBE_PATH || "ffprobe";

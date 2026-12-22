@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
-import { ffmpeg } from "./ffmpeg.ts";
+import { ffmpeg, FINISHED } from "./ffmpeg.ts";
 import type { Page } from "./pages.ts";
 
 const ENTRY = path.join(import.meta.dirname, "../remotion/index.tsx");
@@ -25,8 +25,7 @@ export async function renderCaptions(o: {
       return;
     }
     const silent = path.join(tmp, "silent.mp4");
-    await renderMedia({ serveUrl, composition, inputProps, codec: "h264", crf: 18, muted: true,
-      pixelFormat: "yuv420p", colorSpace: "bt709", outputLocation: silent });
+    await renderMedia({ serveUrl, composition, inputProps, ...FINISHED, outputLocation: silent });
     // The sound is copied from the cut video untouched.
     await ffmpeg(["-i", silent, "-i", o.video!, "-map", "0:v", "-map", "1:a", "-c", "copy",
       "-movflags", "+faststart", o.output]);
