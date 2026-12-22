@@ -6,6 +6,8 @@
   "workspaces": ["worker"],
   "scripts": {
     "cut": "node worker/src/cli.ts",
+    "captions": "node worker/src/cli.ts --captions",
+    "sarvam-test": "node worker/src/sarvam-test.ts",
     "test": "node --test --test-concurrency=3 \"worker/test/*.test.ts\"",
     "typecheck": "tsc -p worker"
   }

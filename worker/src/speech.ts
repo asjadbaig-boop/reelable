@@ -7,6 +7,8 @@ const VAD_RATE = 16000;
 const WINDOW = 512; // 32 ms, the size the Silero model expects
 /** Voice less than this far above the room counts as a noisy clip. */
 const CAREFUL_BELOW_DB = 8;
+/** A word makes the detector at least this sure at some moment (at the normal threshold). */
+const SURE_PEAK = 0.65;
 /** Extra quiet time kept around speech in a noisy clip (seconds). */
 export const CAREFUL_PADDING = 0.1;
 const STEP = WINDOW / VAD_RATE;
@@ -26,6 +28,8 @@ export type SpeechOptions = {
 export type SpeechResult = {
   /** True when the room is nearly as loud as the voice, so we cut more carefully. */
   careful: boolean;
+  /** Sounds that might be a voice ("hmm"). Not part of `speech` unless keepUnsure is on. */
+  unsure: Range[];
   speech: Range[]; noiseDb: number; speechDb: number; noiseMeasured: boolean;
   /** Per 32 ms window, for checking and debugging. */
   probs: number[]; levels: number[]; pitch: number[];
@@ -102,7 +106,7 @@ async function voiceProbabilities(a: Float32Array, gain: number): Promise<number
 /** Turn per-window numbers into speech ranges. Separate from the model so it can be tested. */
 export function rangesFromWindows(
   probs: number[], levels: number[], pitch: number[], noiseDb: number, o: SpeechOptions, duration: number,
-): Range[] {
+): { speech: Range[]; unsure: Range[] } {
   const n = probs.length;
   const loud = (i: number) => levels[i] > noiseDb + o.noiseMargin;
   const low = o.speechThreshold * 0.5;
@@ -115,17 +119,21 @@ export function rangesFromWindows(
     isSpeech[i] ||= back;
   }
   // A doubtful stretch that is never louder than the room (a breath, for example) is not a word.
+  const isUnsure = new Array<boolean>(n).fill(false);
   for (let i = 0; i < n; i++) {
     if (!isSpeech[i]) continue;
     let end = i, sure = 0, heard = false;
     for (; end < n && isSpeech[end]; end++) { sure = Math.max(sure, probs[end]); heard ||= loud(end); }
     if (!heard && sure < 0.8) isSpeech.fill(false, i, end);
+    // Heard, but the detector never became sure: a "hmm", or a mumbled word.
+    else if (sure < SURE_PEAK * o.speechThreshold / 0.5) { isSpeech.fill(false, i, end); isUnsure.fill(true, i, end); }
     i = end;
   }
-  // Louder than the room, with a voice-like pitch, for two windows or more: unsure, so keep it.
+  // Louder than the room, with a voice-like pitch, for two windows or more: unsure too.
   const maybe = (i: number) => i >= 0 && i < n && probs[i] >= 0.12 && loud(i) && pitch[i] >= 0.65;
-  if (o.keepUnsure) for (let i = 0; i < n; i++)
-    if (maybe(i) && (maybe(i - 1) || maybe(i + 1))) isSpeech[i] = true;
+  for (let i = 0; i < n; i++)
+    if (!isSpeech[i] && maybe(i) && (maybe(i - 1) || maybe(i + 1))) isUnsure[i] = true;
+  if (o.keepUnsure) isUnsure.forEach((u, i) => { if (u) isSpeech[i] = true; });
 
   // Soft word endings and beginnings: grow while the sound is still above the background.
   const MAX_GROW = Math.round(0.35 / STEP);
@@ -141,9 +149,9 @@ export function rangesFromWindows(
       }
     }
   }
-  const ranges: Range[] = [];
-  grown.forEach((s, i) => { if (s) ranges.push({ start: i * STEP, end: (i + 1) * STEP }); });
-  return mergeRanges(ranges, duration);
+  const toRanges = (on: boolean[]) => mergeRanges(
+    on.flatMap((s, i) => (s ? [{ start: i * STEP, end: (i + 1) * STEP }] : [])), duration);
+  return { speech: toRanges(grown), unsure: toRanges(isUnsure) };
 }
 
 export async function findSpeech(stereo: Float32Array, o: SpeechOptions): Promise<SpeechResult> {
@@ -163,7 +171,7 @@ export async function findSpeech(stereo: Float32Array, o: SpeechOptions): Promis
   const careful = speechDb - noiseDb < CAREFUL_BELOW_DB;
   const used = careful ? { ...o, speechThreshold: o.speechThreshold * 0.5 } : o;
   return {
-    careful, speech: rangesFromWindows(probs, levels, pitch, noiseDb, used, duration),
+    careful, ...rangesFromWindows(probs, levels, pitch, noiseDb, used, duration),
     noiseDb, speechDb, noiseMeasured: o.noiseLevel === null, probs, levels, pitch,
   };
 }

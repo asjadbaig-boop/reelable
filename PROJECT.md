@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status (2026-12-22): Phase 1 built, waiting for the owner to watch and approve the results.** The command line cutter works. Everything about captions, AI, the web app, Supabase, R2 and Vercel is still a plan.
+**Status (2026-12-22): Phase 1 approved. Phase 2 built, but NOT finished: Sarvam has not been tried yet because there is no key.** Captions have only been seen with sample words. The AI edit plan, web app, Supabase, R2 and Vercel are still a plan.
 
 ## 1. What it is and who it is for
 
@@ -37,6 +37,7 @@ The web app never processes video. The worker makes only outgoing connections, s
 ```
 /web                   Next.js app (Phase 4)
 /worker/src            video pipeline (Phase 1: the cutter)
+/worker/remotion       captions, drawn with Remotion
 /worker/test           automatic tests
 /worker/assets/models  two small local models: voice detector, face detector
 /worker/assets/music   licensed music tracks (not in Git)
@@ -77,7 +78,7 @@ The worker claims jobs with a SQL function (`FOR UPDATE SKIP LOCKED`), sends a h
 
 ## 6. Pipeline
 
-Built so far: steps 1, 2 and 5, without transcript or AI. The full pipeline will save each step's result, so a retry continues from the failed step and does not pay twice.
+Built so far: steps 1, 2, 3 and 5, and the captions part of step 7. Sarvam hears the original sound before cutting, so its words can protect speech. The full pipeline will save each step's result, so a retry continues from the failed step and does not pay twice.
 
 1. **Prepare**: fix rotation, convert HEVC/HDR to H.264 SDR 30 fps, normalise audio, extract 16 kHz mono WAV.
 2. **Find pauses**: local voice detector plus measured background noise (see "The cutter"). Default: longer than 0.5 s, keep 0.12 s padding.
@@ -104,6 +105,7 @@ Re-render uses only the saved cut video, transcript and edit plan.
 | `speech.ts` | Finds speech |
 | `ranges.ts` | Time calculations only: what to keep and remove, and `mapTime` to move times to the cut video |
 | `face.ts` | Finds the main face 3 times per second |
+| `denoise.ts` | Noise reduction |
 | `render.ts` | Joins sound and picture, layout, volume, final MP4 |
 
 How speech is found:
@@ -111,7 +113,7 @@ How speech is found:
 1. The Silero voice detector gives a 0-1 score for every 32 ms.
 2. The background noise is measured where the detector hears no voice.
 3. Speech grows outwards while the sound is still above the background (max 0.35 s), which protects soft word endings.
-4. Unsure sounds are kept if they are above the background and have a voice-like pitch. Thumps and breaths are not kept.
+4. Unsure voice-like sounds, such as a "hmm", are removed (the owner confirmed the one in the first clip is not a word). `gentle` keeps them. With captions on, an unsure sound is kept when Sarvam hears a real word there. Thumps and breaths are never kept.
 5. If the voice is less than 8 dB above the room, the clip counts as noisy: the detector accepts less certain speech and padding grows by 0.1 s.
 6. If no speech is found, nothing is removed.
 
@@ -119,9 +121,26 @@ Cuts are placed on whole video frames and rounded away from speech. One frame is
 
 Picture: upright video fills the frame with an 8% zoom, which gives room to move towards the face. Every second part is zoomed 6% more so a join looks intended (`--punch 1` turns this off). Video wider than 0.8 of its height is shown whole over a blurred copy.
 
-Volume: one steady change to -16 LUFS plus a peak limiter. No noise reduction.
+Noise reduction: the filter (FFmpeg `afftdn`) learns the room noise from a quiet moment of the same clip and lowers it by about 9 dB (`--denoise 0-30`, 0 is off). Noisy clips get half strength, because strong filtering would eat into the voice. Every clip's noise is brought to one level first, because the filter barely works on loud noise. Pauses are found in the original sound, not the filtered one.
+
+Volume: one steady change to -16 LUFS plus a peak limiter.
 
 The JSON file holds times in seconds of the original video.
+
+### Captions (Phase 2)
+
+`npm run captions -- "test-clips/<file>"`. It cuts, transcribes, moves the word times to the cut video and draws the captions.
+
+| File | Job |
+| --- | --- |
+| `sarvam.ts` | Sends speech in parts under 28 s, tries again when Sarvam is busy, sample words for `MOCK_AI=true` |
+| `listen.ts` | Remembers each transcript in `/out/cache`, so the same clip is never paid for twice |
+| `transcript.ts` | Missing word times, protecting words, removing fillers, moving times |
+| `pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at pauses and sentence ends |
+| `captions.ts` and `/worker/remotion` | Draws the video; the sound is copied unchanged |
+| `sarvam-test.ts` | `npm run sarvam-test`: compares 3 language settings in both scripts on one clip |
+
+Fillers ("hmm", "umm") never appear in captions, and are cut from the video only when there is space on both sides. Files made with sample words have `MOCK` in their name.
 
 ### Edit plan schema
 
@@ -179,7 +198,7 @@ From zero on a Mac:
 Checklist by phase:
 
 - [ ] Phase 1: test clips in `test-clips` (one so far; an iPhone HDR clip and a real shop clip are still wanted); Git name and email set
-- [ ] Phase 2: Sarvam key
+- [ ] Phase 2: Sarvam key in `.env.local`, and `MOCK_AI=false`
 - [ ] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
 - [ ] Phase 4: Supabase project and one user, public sign-ups off; R2 subscription, private bucket, API token
 - [ ] Phase 5: Vercel account, GitHub repository (private)
@@ -190,6 +209,8 @@ Checklist by phase:
 npm run cut -- "test-clips/my video.mp4"                   # normal
 npm run cut -- "test-clips/my video.mp4" --preset gentle   # or tight
 npm run cut -- --help                                      # all options
+npm run sarvam-test -- "test-clips/my video.mp4"           # compare Sarvam settings (about Rs 1.50)
+npm run captions -- "test-clips/my video.mp4"              # cut and add captions
 npm test                                                   # automatic tests
 npm run typecheck
 ```
@@ -212,6 +233,8 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | Local voice detector (Silero) instead of `silencedetect` | Volume alone cannot tell a thump from a word. On the first real clip a fixed -30 dB level would have removed quiet speech |
 | Code inserts price and contact details | The AI can never change a number |
 | Caption script fixed per reel | Changing it needs another paid Sarvam call, which re-render must not make |
+| Normal preset, with small zoom changes | Chosen by the owner after watching all three versions |
+| Captions are planned from the original sound | Words found by Sarvam can stop a cut, and one transcript works for every cutting style |
 | Uploads in parts | A dropped mobile connection does not restart a 500 MB upload |
 | TypeScript 6.0.3 | Tested 2026-12-22: Next.js 16.5.3 and Remotion 4.0.551 both install and build cleanly with it |
 | Node.js runs the TypeScript files directly | No build step. Needs Node 24 |
@@ -219,15 +242,15 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 ## 11. Known issues and next steps
 
 - Git has no name/email set on this Mac, so commits will fail until it is set.
-- **The speech is mixed Odia and Hindi, often in one sentence.** Sarvam must be tested on this at the start of Phase 2, before captions are built on it. Compare `unknown`, `od-IN` and `hi-IN`, and both `translit` and `codemix`.
+- **The speech is mixed Odia and Hindi, often in one sentence.** **Not tested with Sarvam yet.** Run `npm run sarvam-test` as soon as the key is there, choose the language setting, then check real captions. One known risk: with one language set, Hindi words may be written in Odia letters, or the other way round.
 - Only one real clip has been tested. It is quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
 - In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
-- Quiet recordings are raised a lot, so their room noise is raised too. There is no noise reduction yet.
+- Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
 - An upright 9:16 video has little spare picture, so a face near the edge moves towards the centre but does not reach it.
 - Low-resolution video, such as clips sent through WhatsApp, looks soft at 1080x1920. Use the original file.
 - `caffeinate` does not keep a MacBook awake with the lid closed. Keep it open and plugged in.
 - Sharing a video file from the browser needs HTTPS, so Share can only be tested on a phone after Phase 5. Download works before that.
-- Next: owner watches the three versions and picks the cutting style, then Phase 2.
+- Next: add the Sarvam key, run the comparison, choose the settings, check real captions, then Phase 3.
 
 ### Phases
 
@@ -251,3 +274,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | --- | --- | --- | --- |
 | 2026-12-22 | Phase 0 plan, folders and documents | Project start | `PROJECT.md`, `CLAUDE.md`, `.env.example`, `.gitignore`, empty folders |
 | 2026-12-22 | Phase 0 approved. Phase 1: command line cutter with local voice and face detection, tests, three presets. `test-clips` and `out` ignored by Git. `SILENCE_THRESHOLD_DB` replaced by `SILENCE_NOISE_DB`; retention settings added | Phase 1 | `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |
+| 2026-12-22 | Phase 1 approved with changes: noise reduction added, "hmm" sounds removed. Phase 2 started: Sarvam connection, comparison command, transcript cache, Remotion captions in English, Hindi and Odia letters, sample mode. Real Sarvam test still to do | Owner feedback, Phase 2 | `worker/`, `shared/prices.ts`, `package.json`, `package-lock.json`, `PROJECT.md` |

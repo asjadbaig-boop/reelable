@@ -1,29 +1,36 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { reduceNoise } from "./denoise.ts";
 import { findFaces } from "./face.ts";
 import { FPS } from "./ffmpeg.ts";
 import { prepare } from "./prepare.ts";
 import { planCuts, type Range } from "./ranges.ts";
 import { isLandscape, render } from "./render.ts";
 import { CAREFUL_PADDING, findSpeech, type SpeechOptions } from "./speech.ts";
+import type { Transcript } from "./sarvam.ts";
+import { chunkSpeech, speechWithWords, wordsAfterCut } from "./transcript.ts";
 
 export type Settings = SpeechOptions & {
   minSilence: number; padding: number;
   /** Extra zoom on every second part, so joins look intended. 1 = off. */
   punch: number;
+  /** Noise reduction in dB. 0 = off. */
+  denoise: number;
   /** Target loudness (LUFS). */
   loudness: number;
 };
 
 export const PRESETS: Record<string, Settings> = {
-  gentle: { minSilence: 0.8, padding: 0.25, speechThreshold: 0.35, noiseMargin: 5, noiseLevel: null, keepUnsure: true, punch: 1.06, loudness: -16 },
-  normal: { minSilence: 0.5, padding: 0.12, speechThreshold: 0.5, noiseMargin: 6, noiseLevel: null, keepUnsure: true, punch: 1.06, loudness: -16 },
-  tight: { minSilence: 0.3, padding: 0.06, speechThreshold: 0.5, noiseMargin: 8, noiseLevel: null, keepUnsure: false, punch: 1.06, loudness: -16 },
+  gentle: { minSilence: 0.8, padding: 0.25, speechThreshold: 0.35, noiseMargin: 5, noiseLevel: null, keepUnsure: true, punch: 1.06, denoise: 9, loudness: -16 },
+  normal: { minSilence: 0.5, padding: 0.12, speechThreshold: 0.5, noiseMargin: 6, noiseLevel: null, keepUnsure: false, punch: 1.06, denoise: 9, loudness: -16 },
+  tight: { minSilence: 0.3, padding: 0.06, speechThreshold: 0.5, noiseMargin: 8, noiseLevel: null, keepUnsure: false, punch: 1.06, denoise: 9, loudness: -16 },
 };
 
 export async function cutVideo(
   input: string, outBase: string, settings: Settings, extraRemove: Range[] = [],
+  /** Phase 2: gets the original sound and the places with speech, returns the words. */
+  listen?: (audio: Float32Array, chunks: Range[], speech: Range[]) => Promise<Transcript>,
 ) {
   const started = performance.now();
   const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-cut-"));
@@ -35,11 +42,19 @@ export async function cutVideo(
       upright ? findFaces(p.video, p.width, p.height) : [],
     ]);
     const padding = settings.padding + (voice.careful ? CAREFUL_PADDING : 0);
-    const plan = planCuts(voice.speech, p.frames, FPS, { ...settings, padding }, extraRemove);
+    const seconds = p.frames / FPS;
+    const heard = [...voice.speech, ...voice.unsure];
+    const transcript = listen && heard.length ? await listen(p.audio, chunkSpeech(heard, seconds), voice.speech) : null;
+    const decided = transcript ? speechWithWords(voice.speech, voice.unsure, transcript.words, seconds)
+      : { speech: voice.speech, extraRemove: [] };
+    const plan = planCuts(decided.speech, p.frames, FPS, { ...settings, padding }, [...extraRemove, ...decided.extraRemove]);
     if (plan.keep.length === 0) throw new Error("Nothing would be left after cutting.");
     await mkdir(path.dirname(outBase), { recursive: true });
     const output = `${outBase}.mp4`;
-    const { gainDb } = await render({ ...p, keep: plan.keep, faces, punch: settings.punch,
+    // When the room is nearly as loud as the voice, strong filtering would eat into the voice.
+    const denoise = voice.careful ? settings.denoise / 2 : settings.denoise;
+    const clean = await reduceNoise(p.audio, heard, denoise, tmp);
+    const { gainDb } = await render({ ...p, audio: clean.audio, keep: plan.keep, faces, punch: settings.punch,
       loudness: settings.loudness, tmp, output });
 
     const sec = (r: Range) => ({ start: round(r.start / FPS), end: round(r.end / FPS), length: round((r.end - r.start) / FPS) });
@@ -50,13 +65,15 @@ export async function cutVideo(
       durationAfter: round(plan.keep.reduce((n, k) => n + k.end - k.start, 0) / FPS),
       kept: plan.keep.map(sec), removed: plan.remove.map(sec),
       sound: { backgroundDb: round(voice.noiseDb), backgroundMeasured: voice.noiseMeasured,
-        noisyClip: voice.careful, paddingUsed: padding, speechDb: round(voice.speechDb), volumeChangeDb: round(gainDb) },
+        noisyClip: voice.careful, noiseReductionDb: clean.sample ? denoise : 0, paddingUsed: padding, speechDb: round(voice.speechDb), volumeChangeDb: round(gainDb) },
       picture: { layout: upright ? "upright" : "landscape over blur", facePoints: faces.length },
       settings, processingSeconds: 0,
     };
     report.processingSeconds = round((performance.now() - started) / 1000);
     await writeFile(`${outBase}.json`, JSON.stringify(report, null, 2) + "\n");
-    return { report, output, voice };
+    const keepSeconds = plan.keep.map((k) => ({ start: k.start / FPS, end: k.end / FPS }));
+    return { report, output, voice, transcript, frames: plan.keep.reduce((n, k) => n + k.end - k.start, 0),
+      words: transcript ? wordsAfterCut(transcript.words, keepSeconds) : [] };
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
