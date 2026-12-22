@@ -1,0 +1,7 @@
+{
+  "name": "@reel-maker/worker",
+  "private": true,
+  "type": "module",
+  "dependencies": { "onnxruntime-node": "1.31.1" },
+  "devDependencies": { "@types/node": "^24", "typescript": "6.0.3" }
+}

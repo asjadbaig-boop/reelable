@@ -4,9 +4,9 @@
 !.env.example
 
 # Client videos and working files
+/test-clips/
+/out/
 /worker/tmp/
-/worker/samples/*
-!/worker/samples/.gitkeep
 /worker/assets/music/*
 !/worker/assets/music/.gitkeep
 *.mp4

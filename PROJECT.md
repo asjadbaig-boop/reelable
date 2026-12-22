@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status (2026-12-22): Phase 0, plan awaiting approval. No application code exists yet.** Everything below describes what will be built. Items marked **[proposed]** differ from, or add to, the original build prompt and need the owner's approval.
+**Status (2026-12-22): Phase 1 built, waiting for the owner to watch and approve the results.** The command line cutter works. Everything about captions, AI, the web app, Supabase, R2 and Vercel is still a plan.
 
 ## 1. What it is and who it is for
 
@@ -36,9 +36,12 @@ The web app never processes video. The worker makes only outgoing connections, s
 
 ```
 /web                   Next.js app (Phase 4)
-/worker                video pipeline and Remotion templates (from Phase 1)
+/worker/src            video pipeline (Phase 1: the cutter)
+/worker/test           automatic tests
+/worker/assets/models  two small local models: voice detector, face detector
 /worker/assets/music   licensed music tracks (not in Git)
-/worker/samples        test clips (not in Git)
+/test-clips            sample videos (not in Git)
+/out                   finished videos and their JSON files (not in Git)
 /shared                types, edit plan schema, prices
 /supabase/migrations   SQL migrations (Phase 4)
 PROJECT.md  CLAUDE.md  .env.example  .gitignore
@@ -64,7 +67,7 @@ Row level security on every table.
 
 - `businesses`: id, owner_id, name, logo_key, brand_color, phone, address, default_language, created_at
 - `reels`: id, owner_id, business_id, status, progress, raw_video_key, photo_keys, price, offer, language, caption_script, style, music_on, transcript, analysis, edit_plan, output_key, thumbnail_key, error_message, attempts, created_at, updated_at
-  - **[proposed]** extra columns: `cut_video_key` (re-render needs it after raw footage is deleted), `cut_list` (which parts were kept), `music_track`, `claimed_at` (to detect stuck jobs), `job_type` (`full` or `rerender`)
+  - extra columns: `cut_video_key` (re-render needs it after raw footage is deleted), `cut_list` (which parts were kept), `music_track`, `claimed_at` (to detect stuck jobs), `job_type` (`full` or `rerender`)
 - `cost_logs`: id, reel_id, service, units, estimated_cost_inr, created_at
 - `worker_status`: id, last_seen_at
 
@@ -74,20 +77,51 @@ The worker claims jobs with a SQL function (`FOR UPDATE SKIP LOCKED`), sends a h
 
 ## 6. Pipeline
 
-Each step saves its result, so a retry continues from the failed step and does not pay twice.
+Built so far: steps 1, 2 and 5, without transcript or AI. The full pipeline will save each step's result, so a retry continues from the failed step and does not pay twice.
 
 1. **Prepare**: fix rotation, convert HEVC/HDR to H.264 SDR 30 fps, normalise audio, extract 16 kHz mono WAV.
-2. **Find pauses**: FFmpeg `silencedetect`. Default: longer than 0.5 s, keep 0.12 s padding.
+2. **Find pauses**: local voice detector plus measured background noise (see "The cutter"). Default: longer than 0.5 s, keep 0.12 s padding.
 3. **Transcribe**: chunks under 30 s, Sarvam REST, `timestamp_granularity=word`. `translit` for English letters, `codemix` for native script. Words that come back without a time are estimated from their neighbours.
-4. **Analyse [proposed: moved before Cut]**: low-resolution copy to Gemini. Returns weak or repeated takes, product moments, photo descriptions.
+4. **Analyse**: low-resolution copy to Gemini. Returns weak or repeated takes, product moments, photo descriptions.
 5. **Cut**: remove pauses, clear repeats and safe filler words in one pass, never inside a word. Recalculate word times. Save the cut video.
 6. **Plan**: Claude returns JSON matching the edit plan schema. Zod checks it. One retry, then a clear failure.
 7. **Render**: Remotion, 1080x1920, 30 fps.
 8. **Finish**: thumbnail, upload, mark done, delete temp files.
 
-Vertical video is scaled and centred on the face. Landscape video sits over a blurred background. **[proposed]** Face position comes from a free local face detector, not Gemini.
+Vertical video is scaled and centred on the face. Landscape video sits over a blurred background. Face position comes from a free local face detector, not Gemini.
 
 Re-render uses only the saved cut video, transcript and edit plan.
+
+### The cutter (Phase 1)
+
+`npm run cut -- "test-clips/<file>"`. Files in `/worker/src`:
+
+| File | Job |
+| --- | --- |
+| `cli.ts` | Reads the command and prints the result |
+| `cut.ts` | Runs the steps in order; holds the gentle, normal and tight presets; writes the JSON |
+| `prepare.ts` | Upright, 30 fps, H.264, normal colour (HDR converted), sound extracted |
+| `speech.ts` | Finds speech |
+| `ranges.ts` | Time calculations only: what to keep and remove, and `mapTime` to move times to the cut video |
+| `face.ts` | Finds the main face 3 times per second |
+| `render.ts` | Joins sound and picture, layout, volume, final MP4 |
+
+How speech is found:
+
+1. The Silero voice detector gives a 0-1 score for every 32 ms.
+2. The background noise is measured where the detector hears no voice.
+3. Speech grows outwards while the sound is still above the background (max 0.35 s), which protects soft word endings.
+4. Unsure sounds are kept if they are above the background and have a voice-like pitch. Thumps and breaths are not kept.
+5. If the voice is less than 8 dB above the room, the clip counts as noisy: the detector accepts less certain speech and padding grows by 0.1 s.
+6. If no speech is found, nothing is removed.
+
+Cuts are placed on whole video frames and rounded away from speech. One frame is exactly 1600 sound samples, so sound and picture cannot drift. Joins in the sound are blended over 20 ms. `planCuts` accepts `extraRemove` ranges for weak takes and filler words later (`--remove 3.2-4.5` uses it now).
+
+Picture: upright video fills the frame with an 8% zoom, which gives room to move towards the face. Every second part is zoomed 6% more so a join looks intended (`--punch 1` turns this off). Video wider than 0.8 of its height is shown whole over a blurred copy.
+
+Volume: one steady change to -16 LUFS plus a peak limiter. No noise reduction.
+
+The JSON file holds times in seconds of the original video.
 
 ### Edit plan schema
 
@@ -106,7 +140,7 @@ Re-render uses only the saved cut video, transcript and edit plan.
 }
 ```
 
-Price, offer, phone and address come only from typed fields. Empty fields are left out. **[proposed]** Code inserts these values itself; Claude chooses only when they appear.
+Price, offer, phone and address come only from typed fields. Empty fields are left out. Code inserts these values itself; Claude chooses only when they appear.
 
 ### Templates
 
@@ -133,17 +167,18 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 
 ## 8. Setup and environment variables
 
-Names (see `.env.example`): `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_THRESHOLD_DB`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
+Names (see `.env.example`): `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
 
 From zero on a Mac:
 
 1. Install Node.js 24 and Homebrew.
 2. `brew install ffmpeg-full` (the normal `ffmpeg` build lacks the `zscale` filter needed for HDR phone video).
-3. `cp .env.example .env.local` and fill in the values.
+3. `cp .env.example .env.local` and fill in the values. Phase 1 needs no keys. The file is only needed for HDR video, because it points to `ffmpeg-full`.
+4. `npm install`
 
 Checklist by phase:
 
-- [ ] Phase 1: 3-5 test clips in `worker/samples`; Git name and email set
+- [ ] Phase 1: test clips in `test-clips` (one so far; an iPhone HDR clip and a real shop clip are still wanted); Git name and email set
 - [ ] Phase 2: Sarvam key
 - [ ] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
 - [ ] Phase 4: Supabase project and one user, public sign-ups off; R2 subscription, private bucket, API token
@@ -151,7 +186,17 @@ Checklist by phase:
 
 ## 9. Run, test, deploy
 
-Nothing to run yet. Planned: `npm run dev` starts web and worker; a second command starts only the worker under `caffeinate`. Only `/web` is deployed to Vercel.
+```
+npm run cut -- "test-clips/my video.mp4"                   # normal
+npm run cut -- "test-clips/my video.mp4" --preset gentle   # or tight
+npm run cut -- --help                                      # all options
+npm test                                                   # automatic tests
+npm run typecheck
+```
+
+Results go to `/out`. The two HDR tests are skipped unless `FFMPEG_PATH` points to `ffmpeg-full`. FFmpeg 7 or newer is needed.
+
+Planned: `npm run dev` starts web and worker; a second command starts only the worker under `caffeinate`. Only `/web` is deployed to Vercel.
 
 ## 10. Decisions and reasons
 
@@ -161,20 +206,28 @@ Nothing to run yet. Planned: `npm run dev` starts web and worker; a second comma
 | R2 instead of Supabase Storage | Supabase's free plan limits files to 50 MB |
 | Paths to FFmpeg come from env | `ffmpeg-full` is not on the normal path, and Linux paths differ |
 | New Supabase key types | Supabase is retiring the old `anon` and `service_role` keys in early 2027 |
-
-Awaiting approval: see every **[proposed]** item above, plus:
-
-- Caption script (English letters or native) is fixed per reel. Changing it needs another paid Sarvam call, which re-render must not make.
-- Upload in parts, so a dropped mobile connection does not restart a 500 MB upload.
-- TypeScript 6 rather than 7, because some tools do not yet support 7.
+| Analyse before cutting | One cut instead of two |
+| Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable. The cleanup command comes in Phase 4 |
+| Local face detection (YuNet) | Free, private, several looks per second |
+| Local voice detector (Silero) instead of `silencedetect` | Volume alone cannot tell a thump from a word. On the first real clip a fixed -30 dB level would have removed quiet speech |
+| Code inserts price and contact details | The AI can never change a number |
+| Caption script fixed per reel | Changing it needs another paid Sarvam call, which re-render must not make |
+| Uploads in parts | A dropped mobile connection does not restart a 500 MB upload |
+| TypeScript 6.0.3 | Tested 2026-12-22: Next.js 16.5.3 and Remotion 4.0.551 both install and build cleanly with it |
+| Node.js runs the TypeScript files directly | No build step. Needs Node 24 |
 
 ## 11. Known issues and next steps
 
 - Git has no name/email set on this Mac, so commits will fail until it is set.
-- `silencedetect` may miss pauses in a noisy shop. Tune on real clips in Phase 1, then use word times in Phase 2.
+- **The speech is mixed Odia and Hindi, often in one sentence.** Sarvam must be tested on this at the start of Phase 2, before captions are built on it. Compare `unknown`, `od-IN` and `hi-IN`, and both `translit` and `codemix`.
+- Only one real clip has been tested. It is quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
+- In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
+- Quiet recordings are raised a lot, so their room noise is raised too. There is no noise reduction yet.
+- An upright 9:16 video has little spare picture, so a face near the edge moves towards the centre but does not reach it.
+- Low-resolution video, such as clips sent through WhatsApp, looks soft at 1080x1920. Use the original file.
 - `caffeinate` does not keep a MacBook awake with the lid closed. Keep it open and plugged in.
 - Sharing a video file from the browser needs HTTPS, so Share can only be tested on a phone after Phase 5. Download works before that.
-- Next: owner approves the plan, then Phase 1.
+- Next: owner watches the three versions and picks the cutting style, then Phase 2.
 
 ### Phases
 
@@ -197,3 +250,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | Date | What changed | Why | Files |
 | --- | --- | --- | --- |
 | 2026-12-22 | Phase 0 plan, folders and documents | Project start | `PROJECT.md`, `CLAUDE.md`, `.env.example`, `.gitignore`, empty folders |
+| 2026-12-22 | Phase 0 approved. Phase 1: command line cutter with local voice and face detection, tests, three presets. `test-clips` and `out` ignored by Git. `SILENCE_THRESHOLD_DB` replaced by `SILENCE_NOISE_DB`; retention settings added | Phase 1 | `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |

@@ -1,0 +1,135 @@
+// Makes small test videos in a temporary folder and runs the whole tool on them.
+// HDR tests need ffmpeg-full (FFMPEG_PATH); they are skipped otherwise.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { cutVideo, PRESETS } from "../src/cut.ts";
+import { ffmpeg, probe } from "../src/ffmpeg.ts";
+import { joinAudio } from "../src/render.ts";
+
+const envFile = path.join(import.meta.dirname, "../../.env.local");
+try { process.loadEnvFile(envFile); } catch { /* optional */ }
+const hasZscale = await ffmpeg(["-filters"]).then((r) => / zscale /.test(r.stdout.toString()));
+
+let dir = "";
+before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), "reel-test-")); });
+after(() => rm(dir, { recursive: true, force: true }));
+
+const make = async (name: string, args: string[]) => {
+  const f = path.join(dir, name);
+  await ffmpeg([...args, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", f]);
+  return f;
+};
+/** One output frame as RGB. */
+async function frame(file: string, t: number) {
+  const { stdout } = await ffmpeg(["-loglevel", "error", "-ss", String(t), "-i", file, "-frames:v", "1",
+    "-vf", "scale=108:192:in_color_matrix=bt709", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+  return (x: number, y: number) => [...stdout.subarray((y * 108 + x) * 3, (y * 108 + x) * 3 + 3)];
+}
+async function checkOutput(file: string, seconds: number) {
+  const p = await probe(file);
+  assert.deepEqual([p.width, p.height, p.codec, p.pixFmt, p.rotation, p.hdr], [1080, 1920, "h264", "yuv420p", 0, null]);
+  assert.ok(Math.abs(p.fps - 30) < 0.01, `fps ${p.fps}`);
+  assert.ok(Math.abs(p.duration - seconds) < 0.05, `duration ${p.duration}, wanted ${seconds}`);
+}
+
+test("joins have no click and keep the exact length", () => {
+  const n = 48000 * 2, a = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) a[i * 2] = a[i * 2 + 1] = 0.5 * Math.sin(i * 2 * Math.PI * 100 / 48000);
+  const out = joinAudio(a, [{ start: 0, end: 13 }, { start: 31, end: 60 }]);
+  assert.equal(out.length, 42 * 1600 * 2);
+  let jump = 0;
+  for (let i = 2; i < out.length; i += 2) jump = Math.max(jump, Math.abs(out[i] - out[i - 2]));
+  assert.ok(jump < 0.02, `jump ${jump}`);
+});
+
+describe("whole tool", { concurrency: 3 }, () => {
+  test("picture and sound stay together across cuts", async () => {
+    // A white flash and a beep at 1, 3, 5, 7 and 9 s. Cut 1.5-2.5 and 5.4-6.7 (snapped to frames).
+    const on = [1, 3, 5, 7, 9].map((t) => `between(t,${t},${t + 0.0999})`).join("+");
+    const f = await make("sync.mp4", ["-f", "lavfi", "-i", "color=black:s=360x640:r=30:d=10",
+      "-f", "lavfi", "-i", `aevalsrc='0.4*sin(2*PI*1000*t)*(${on})':s=48000:d=10`,
+      "-vf", `drawbox=c=white:t=fill:enable='${on}'`, "-c:a", "aac"]);
+    const { output, report } = await cutVideo(f, path.join(dir, "sync-out"), PRESETS.normal,
+      [{ start: 1.5, end: 2.5 }, { start: 5.4, end: 6.7 }]);
+    assert.equal(report.removed.length, 2);
+    await checkOutput(output, 7.7);
+    const v = (await ffmpeg(["-loglevel", "error", "-i", output, "-vf", "scale=1:1:flags=area", "-pix_fmt", "gray",
+      "-f", "rawvideo", "-"])).stdout;
+    const raw = (await ffmpeg(["-loglevel", "error", "-i", output, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"])).stdout;
+    const s = new Float32Array(raw.buffer, raw.byteOffset, raw.length >> 2);
+    const flashes: number[] = [], beeps: number[] = [];
+    for (let i = 1; i < v.length; i++) if (v[i] > 120 && v[i - 1] <= 120) flashes.push(i / 30);
+    let last = -1e9;
+    s.forEach((x, i) => { if (Math.abs(x) > 0.05) { if (i - last > 4800) beeps.push(i / 48000); last = i; } });
+    const want = [1, 2, 4, 4.7, 6.7];
+    assert.equal(flashes.length, 5); assert.equal(beeps.length, 5);
+    want.forEach((t, i) => {
+      assert.ok(Math.abs(flashes[i] - t) < 0.034, `flash ${flashes[i]} wanted ${t}`);
+      assert.ok(Math.abs(beeps[i] - flashes[i]) < 0.02, `beep ${beeps[i]} flash ${flashes[i]}`);
+    });
+  });
+
+  test("landscape: whole picture in the middle, blurred background", async () => {
+    const f = await make("land.mp4", ["-f", "lavfi", "-i", "color=red:s=640x360:r=25:d=2",
+      "-f", "lavfi", "-i", "anoisesrc=a=0.01:d=2", "-c:a", "aac"]);
+    const { output, report } = await cutVideo(f, path.join(dir, "land-out"), PRESETS.normal);
+    await checkOutput(output, 2);
+    assert.equal(report.picture.layout, "landscape over blur");
+    const px = await frame(output, 1);
+    assert.ok(px(54, 96)[0] > 235, `middle ${px(54, 96)}`);
+    assert.ok(px(54, 10)[0] < 235 && px(54, 10)[0] > 150, `background ${px(54, 10)}`);
+  });
+
+  test("phone rotation flag is applied, and a file without sound works", async () => {
+    // Stored sideways: left half blue, right half yellow, flag says turn it.
+    const flat = await make("flat.mp4", ["-f", "lavfi", "-i", "color=blue:s=640x360:r=30:d=2",
+      "-vf", "drawbox=x=320:w=320:c=yellow:t=fill"]);
+    for (const [deg, top] of [[90, "yellow"], [-90, "blue"]] as const) {
+      const f = path.join(dir, `rot${deg}.mp4`);
+      await ffmpeg(["-display_rotation", String(deg), "-i", flat, "-c", "copy", f]);
+      assert.equal((await probe(f)).rotation, deg);
+      const { output } = await cutVideo(f, path.join(dir, `rot${deg}-out`), PRESETS.normal);
+      await checkOutput(output, 2);
+      const px = await frame(output, 1);
+      const isYellow = (p: number[]) => p[0] > 200 && p[1] > 200 && p[2] < 80;
+      assert.equal(isYellow(px(54, 20)), top === "yellow", `top ${px(54, 20)}`);
+      assert.equal(isYellow(px(54, 170)), top !== "yellow", `bottom ${px(54, 170)}`);
+    }
+  });
+
+  test("uneven frame rate becomes a steady 30 with the right length", async () => {
+    const f = await make("vfr.mp4", ["-f", "lavfi", "-i", "testsrc=s=360x640:r=60:d=3",
+      "-vf", "select='if(lt(t,1),1,not(mod(n,3)))'", "-fps_mode", "vfr"]);
+    const { output } = await cutVideo(f, path.join(dir, "vfr-out"), PRESETS.normal);
+    await checkOutput(output, 3);
+  });
+
+  for (const kind of ["arib-std-b67", "smpte2084"] as const) {
+    test(`HDR (${kind}) greys and skin keep natural brightness`, { skip: !hasZscale }, async () => {
+      // Known colours, turned into 10-bit HEVC HDR with plain white at the standard 203 level.
+      const f = path.join(dir, `${kind}.mov`);
+      await ffmpeg(["-f", "lavfi", "-i", "color=0x808080:s=360x640:r=30:d=1",
+        "-vf", "drawbox=y=0:h=200:c=0xC68642:t=fill,drawbox=y=440:h=200:c=0xE6E6E6:t=fill,format=yuv444p,setparams=colorspace=smpte170m:color_primaries=bt709:color_trc=bt709:range=tv," +
+          `zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020:t=${kind}:m=bt2020nc:r=tv:npl=203,format=yuv420p10le`,
+        "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1",
+        "-color_primaries", "bt2020", "-color_trc", kind, "-colorspace", "bt2020nc", f]);
+      const p = await probe(f);
+      assert.equal(p.hdr, kind === "smpte2084" ? "PQ" : "HLG");
+      const { output } = await cutVideo(f, path.join(dir, `${kind}-out`), PRESETS.normal);
+      await checkOutput(output, 1);
+      const px = await frame(output, 0.5);
+      const got = { skin: px(54, 20), grey: px(54, 96), light: px(54, 180) };
+      const close = (a: number[], b: number[], tol: number) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+      assert.ok(close(got.grey, [128, 128, 128], 12) && close(got.skin, [198, 134, 66], 18) && close(got.light, [230, 230, 230], 25), JSON.stringify(got));
+    });
+  }
+
+  test("a file that is not a video gives an error", async () => {
+    const f = path.join(dir, "tone.m4a");
+    await ffmpeg(["-f", "lavfi", "-i", "sine=d=1", f]);
+    await assert.rejects(cutVideo(f, path.join(dir, "x"), PRESETS.normal), /no video/);
+  });
+});
