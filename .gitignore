@@ -1,0 +1,23 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Client videos and working files
+/worker/tmp/
+/worker/samples/*
+!/worker/samples/.gitkeep
+/worker/assets/music/*
+!/worker/assets/music/.gitkeep
+*.mp4
+*.mov
+*.MOV
+*.wav
+
+# Build output
+node_modules/
+.next/
+dist/
+.vercel/
+*.tsbuildinfo
+.DS_Store
