@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status (2026-12-22): Phase 1 approved. Phase 2 built, but NOT finished: Sarvam has not been tried yet because there is no key.** Captions have only been seen with sample words. The AI edit plan, web app, Supabase, R2 and Vercel are still a plan.
+**Status (2026-12-22): Phase 3 built, waiting for the owner to watch the reel.** One command turns the test clip into a finished "New arrival" reel. The web app, Supabase, R2 and Vercel are still a plan.
 
 ## 1. What it is and who it is for
 
@@ -37,11 +37,12 @@ The web app never processes video. The worker makes only outgoing connections, s
 ```
 /web                   Next.js app (Phase 4)
 /worker/src            video pipeline (Phase 1: the cutter)
-/worker/remotion       captions, drawn with Remotion
+/worker/remotion       captions and the New arrival template, drawn with Remotion
 /worker/test           automatic tests
 /worker/assets/models  two small local models: voice detector, face detector
-/worker/assets/music   licensed music tracks (not in Git)
+/worker/assets/music   licensed music tracks (not in Git, from Phase 4)
 /test-clips            sample videos (not in Git)
+/test-assets           logo, products, music, brand.json (not in Git)
 /out                   finished videos and their JSON files (not in Git)
 /shared                types, edit plan schema, prices
 /supabase/migrations   SQL migrations (Phase 4)
@@ -78,11 +79,11 @@ The worker claims jobs with a SQL function (`FOR UPDATE SKIP LOCKED`), sends a h
 
 ## 6. Pipeline
 
-Built so far: steps 1, 2, 3 and 5, and the captions part of step 7. Sarvam hears the original sound before cutting, so its words can protect speech. The full pipeline will save each step's result, so a retry continues from the failed step and does not pay twice.
+Built so far: steps 1 to 7, on the command line. Sarvam hears the original sound before cutting, so its words can protect speech. The full pipeline will save each step's result, so a retry continues from the failed step and does not pay twice.
 
 1. **Prepare**: fix rotation, convert HEVC/HDR to H.264 SDR 30 fps, normalise audio, extract 16 kHz mono WAV.
 2. **Find pauses**: local voice detector plus measured background noise (see "The cutter"). Default: longer than 0.5 s, keep 0.12 s padding.
-3. **Transcribe**: chunks under 30 s, Sarvam REST, `timestamp_granularity=word`. `translit` for English letters, `codemix` for native script. Words that come back without a time are estimated from their neighbours.
+3. **Transcribe**: chunks under 30 s, Sarvam REST, `timestamp_granularity=word`. `translit` for English letters, `codemix` for native script, `verbatim` for native script word for word. Words that come back without a time are estimated from their neighbours.
 4. **Analyse**: low-resolution copy to Gemini. Returns weak or repeated takes, product moments, photo descriptions.
 5. **Cut**: remove pauses, clear repeats and safe filler words in one pass, never inside a word. Recalculate word times. Save the cut video.
 6. **Plan**: Claude returns JSON matching the edit plan schema. Zod checks it. One retry, then a clear failure.
@@ -136,34 +137,81 @@ The JSON file holds times in seconds of the original video.
 | `sarvam.ts` | Sends speech in parts under 28 s, tries again when Sarvam is busy, sample words for `MOCK_AI=true` |
 | `listen.ts` | Remembers each transcript in `/out/cache`, so the same clip is never paid for twice |
 | `transcript.ts` | Missing word times, protecting words, removing fillers, moving times |
-| `pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at pauses and sentence ends |
+| `pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at sentence ends and at pauses, also pauses that were cut out |
 | `captions.ts` and `/worker/remotion` | Draws the video; the sound is copied unchanged |
 | `sarvam-test.ts` | `npm run sarvam-test`: compares 3 language settings in both scripts on one clip |
 
+Letters are chosen with `--script`: `english` (default), `native` (own script, but English words stay in English letters and numbers become digits such as ₹50), or `exact` (own script, word for word, numbers as spoken). For the first clip, which mixes Odia and Hindi, use `--language odia --script exact`. The Hindi setting rewrote Odia speech as Hindi, so do not use it for Odia speakers.
+
+Each caption is one line, 400 px from the bottom, with smaller letters when the line is long. Instagram publishes no exact margins for normal Reels, so check on a phone. When the speaker holds the phone very close, the line can still touch the chin or beard.
+
 Fillers ("hmm", "umm") never appear in captions, and are cut from the video only when there is space on both sides. Files made with sample words have `MOCK` in their name.
 
-### Edit plan schema
+### Caption language rule (standing rule)
+
+**Each word appears in the language it was spoken in: Odia in Odia script, Hindi in Devanagari, English in English letters. Never translate or swap scripts, even within one sentence.**
+
+No single Sarvam setting does this, so three answers are combined (`language.ts`):
+
+1. Sarvam `verbatim` with the Odia setting gives the words and their times.
+2. Gemini listens to the sound with that list and gives each word's language and its own letters. It cannot add, drop or move words.
+3. Sarvam `codemix` hears each phrase again with automatic language. This never changes a word. It only marks words where the two hearings disagree as `CHECK`.
+
+What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in English letters but turns "fifty rupees" into "₹50"; the Hindi setting translates Odia into Hindi; phrase by phrase finds the language of a phrase, not of a word. Gemini, listening without seeing Sarvam's words, heard almost the same sentence.
+
+### The reel (Phase 3)
+
+`npm run reel -- "test-clips/<file>" [--name x] [--assets folder] [--keep-all]` makes a folder `/out/<name>`:
+
+| File | What it is |
+| --- | --- |
+| `reel.mp4` | The finished reel |
+| `words.txt` | Every word with its language. Correct the text, then re-render |
+| `edit.json` | The plan, colour, music. Can be changed by hand |
+| `before-after.jpg` | Colour: top row before, bottom row after |
+| `cost.json` | What each service cost for this reel |
+| `analysis.json`, `state.json`, `cut.mp4`, `cut.json` | Needed for a re-render, do not change |
+
+`npm run rerender -- <name>` draws it again from these files, `brand.json` and the photos. It removes the keys from memory first, so it cannot call a paid service. A full run keeps old `words.txt` and `edit.json` as `...-before-<date>`. All AI answers are remembered in `/out/cache`.
+
+| Code | Job |
+| --- | --- |
+| `reel.ts` | Runs the steps in order |
+| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, backup model when busy) and the video question. Small copies are sent |
+| `planner.ts`, `/shared/plan.ts` | Claude's rules, one retry with the reasons, Zod forms |
+| `timeline.ts` | Word numbers to times; refuses plans that break the rules |
+| `layout.ts` | Places on the screen, safe area, keeping the face free |
+| `grade.ts`, `music.ts`, `assets.ts`, `render-reel.ts` | Colour, sound, logo and files, final video |
+| `mock.ts` | Sample answers for `MOCK_AI=true` |
+
+**The AI plans, our code draws.** Claude gives word numbers, never times, prices or claims. The hook can only be the owner's offer, the owner's price, or the speaker's own words. The call to action comes from a fixed list. A weak take is cut only when Gemini is at least 80% sure and Claude agrees; `--keep-all` brings it back for free.
+
+**Face and product stay free.** While a product card is shown, the speaker moves into their own window. A card is refused at moments when the product is visible in the video. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. The hook and logo can touch hair at such moments.
+
+**`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown exactly as typed.
+
+**Colour** (`edit.json`, `grade`): `on`, `exposure` (1 = unchanged), `contrast`, `warmth` (0 = unchanged), `saturation`. Measured from the skin, with small limits. Product photos are never changed.
+
+**Music** (`edit.json`, `music`): `on`, `file`, `startSeconds`, `underSpeech`, `endCard` (loudness; the voice is -16). A track is used only when a `.txt` licence note with the same name is next to it. Current track: "Verano Sensual", Kevin MacLeod, incompetech.com, CC BY 4.0. **The credit in the note must go in the Instagram caption.**
+
+### Edit plan
+
+The exact form is in `/shared/plan.ts` (`Plan` and `Edit`). Example:
 
 ```json
 {
-  "style": "new_arrival",
-  "hook": "New silk sarees",
-  "overlays": [
-    {"type": "headline", "text": "New silk sarees", "start": 0.0, "end": 2.5},
-    {"type": "photo", "photoIndex": 0, "start": 6.0, "end": 9.0},
-    {"type": "price", "text": "Rs 1,299", "start": 9.5, "end": 12.0}
-  ],
-  "zooms": [{"start": 3.0, "end": 5.0, "scale": 1.12}],
-  "highlightWords": ["silk", "offer"],
-  "endCard": {"cta": "DM to order"}
+  "hook": {"show": "offer", "fromWord": 1, "toWord": 1},
+  "removeWeakTakes": [2],
+  "productCards": [{"photo": 1, "fromWord": 17, "toWord": 24}],
+  "zooms": [{"fromWord": 25, "toWord": 27}],
+  "highlightWords": [12, 14, 15, 16],
+  "callToAction": "DM us to order"
 }
 ```
 
-Price, offer, phone and address come only from typed fields. Empty fields are left out. Code inserts these values itself; Claude chooses only when they appear.
-
 ### Templates
 
-`new_arrival` (bright headline, photo cards, elegant), `offer` (bold price badge, strong colour, quick zooms), `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and Noto Sans / Devanagari / Oriya fonts. Music is lowered under speech; an empty music folder means no music.
+`new_arrival` (**built**: hook, photo cards with price and offer, end card, colours from the logo), `offer` (bold price badge, strong colour, quick zooms), `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and Noto Sans / Devanagari / Oriya fonts. Music is lowered under speech; an empty music folder means no music.
 
 ## 7. Outside services
 
@@ -173,6 +221,7 @@ Checked on 2026-12-22. Prices change, so check again before relying on them.
 | --- | --- | --- | --- |
 | Sarvam `saaras:v4` | Speech to text | Hindi, Odia and mixed speech, word times, Latin or native script | Rs 0.49/min + GST |
 | Gemini `gemini-3.8-flash` | Video understanding | Accepts video directly | Per 1M tokens: $0.75 in / $3.75 out until 2026-12-31, then $1.50 / $7.50 |
+| Gemini `gemini-3.6-flash` | Backup when 3.8 is overloaded | Same questions, same price | Same as 3.8 |
 | Claude `claude-sonnet-5-6` | Edit plan | Follows a strict JSON format | Per 1M tokens: $2 in / $10 out |
 | Claude `claude-haiku-5-5` | Cheaper option | Same API | Per 1M tokens: $0.10 in / $0.50 out |
 | Remotion | Render | Video made with React, runs locally | Free for individuals and companies up to 3 employees |
@@ -186,7 +235,7 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 
 ## 8. Setup and environment variables
 
-Names (see `.env.example`): `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
+Names (see `.env.example`): `MOCK_AI`, `FFMPEG_PATH`, `FFPROBE_PATH`, `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS`, `SARVAM_API_KEY`, `SARVAM_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
 
 From zero on a Mac:
 
@@ -198,8 +247,8 @@ From zero on a Mac:
 Checklist by phase:
 
 - [ ] Phase 1: test clips in `test-clips` (one so far; an iPhone HDR clip and a real shop clip are still wanted); Git name and email set
-- [ ] Phase 2: Sarvam key in `.env.local`, and `MOCK_AI=false`
-- [ ] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
+- [x] Phase 2: Sarvam key in `.env.local`, and `MOCK_AI=false`
+- [x] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
 - [ ] Phase 4: Supabase project and one user, public sign-ups off; R2 subscription, private bucket, API token
 - [ ] Phase 5: Vercel account, GitHub repository (private)
 
@@ -211,6 +260,9 @@ npm run cut -- "test-clips/my video.mp4" --preset gentle   # or tight
 npm run cut -- --help                                      # all options
 npm run sarvam-test -- "test-clips/my video.mp4"           # compare Sarvam settings (about Rs 1.50)
 npm run captions -- "test-clips/my video.mp4"              # cut and add captions
+npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 5-6 for a 25 s clip)
+npm run rerender -- shop1                                  # again after corrections, free
+MOCK_AI=true npm run reel -- "test-clips/my video.mp4"     # try with sample answers, free
 npm test                                                   # automatic tests
 npm run typecheck
 ```
@@ -242,7 +294,11 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 ## 11. Known issues and next steps
 
 - Git has no name/email set on this Mac, so commits will fail until it is set.
-- **The speech is mixed Odia and Hindi, often in one sentence.** **Not tested with Sarvam yet.** Run `npm run sarvam-test` as soon as the key is there, choose the language setting, then check real captions. One known risk: with one language set, Hindi words may be written in Odia letters, or the other way round.
+- The first clip was heard as Odia with five English words and no Hindi. Real Hindi mixed into Odia has therefore **not been proven yet**; a clip with clear Hindi is needed.
+- Gemini 3.8 Flash was overloaded on 2026-12-22, so 3.6 Flash gave the real answers.
+- "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
+- The template has only been tested with one photo, one logo and an upright video. Sarvam is always asked with the Odia setting in `npm run reel`; Hindi-only shops need testing.
+- If the speaker says another price than `brand.json`, the program only warns. The owner must decide.
 - Only one real clip has been tested. It is quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
 - In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
 - Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
@@ -250,7 +306,7 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 - Low-resolution video, such as clips sent through WhatsApp, looks soft at 1080x1920. Use the original file.
 - `caffeinate` does not keep a MacBook awake with the lid closed. Keep it open and plugged in.
 - Sharing a video file from the browser needs HTTPS, so Share can only be tested on a phone after Phase 5. Download works before that.
-- Next: add the Sarvam key, run the comparison, choose the settings, check real captions, then Phase 3.
+- Next: the owner watches the reel, corrects words, then Phase 4.
 
 ### Phases
 
@@ -275,3 +331,5 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Phase 0 plan, folders and documents | Project start | `PROJECT.md`, `CLAUDE.md`, `.env.example`, `.gitignore`, empty folders |
 | 2026-12-22 | Phase 0 approved. Phase 1: command line cutter with local voice and face detection, tests, three presets. `test-clips` and `out` ignored by Git. `SILENCE_THRESHOLD_DB` replaced by `SILENCE_NOISE_DB`; retention settings added | Phase 1 | `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |
 | 2026-12-22 | Phase 1 approved with changes: noise reduction added, "hmm" sounds removed. Phase 2 started: Sarvam connection, comparison command, transcript cache, Remotion captions in English, Hindi and Odia letters, sample mode. Real Sarvam test still to do | Owner feedback, Phase 2 | `worker/`, `shared/prices.ts`, `package.json`, `package-lock.json`, `PROJECT.md` |
+| 2026-12-22 | First real Sarvam test. Added `--script exact` (Sarvam `verbatim`). Captions are one line and break where the speaker paused | Owner wants every word as spoken in Odia letters; two-line captions covered the face | `worker/src/cli.ts`, `sarvam.ts`, `transcript.ts`, `pages.ts`, `worker/remotion/`, `worker/test/transcript.test.ts`, `PROJECT.md` |
+| 2026-12-22 | Caption language rule: every word in its own language and letters, doubtful words marked, `words.txt` for free corrections. Phase 3: Gemini analysis, Claude plan checked with Zod, New arrival template, `brand.json`, music, light colour correction, cost log, free re-render | Owner request, Phase 3 | `worker/`, `shared/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `CLAUDE.md`, `PROJECT.md` |

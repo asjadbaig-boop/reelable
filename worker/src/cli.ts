@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { listenOnce } from "./listen.ts";
 import { makePages } from "./pages.ts";
 import type { Range } from "./ranges.ts";
+import type { Mode } from "./sarvam.ts";
 
 const root = path.join(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env.local");
@@ -31,7 +32,8 @@ const HELP = `Remove pauses and make a 1080x1920 video.
 
 Captions:
   --language <auto|hindi|odia|english>   spoken language (default auto)
-  --script <english|native>              caption letters (default english)`;
+  --script <english|native|exact>        caption letters (default english)
+                                         exact: own script, word for word, numbers as spoken`;
 
 function number(name: string, text: string | undefined, fallback: number, min: number, max: number) {
   if (text === undefined || text === "") return fallback;
@@ -82,7 +84,8 @@ async function main() {
   const language = languages[v.language ?? "auto"];
   if (!language) throw new Error("--language must be auto, hindi, odia or english.");
   const script = v.script ?? "english";
-  if (script !== "english" && script !== "native") throw new Error("--script must be english or native.");
+  const mode = ({ english: "translit", native: "codemix", exact: "verbatim" } as Record<string, Mode>)[script];
+  if (!mode) throw new Error("--script must be english, native or exact.");
   const mock = process.env.MOCK_AI === "true";
   if (v.captions && !mock && !process.env.SARVAM_API_KEY)
     throw new Error("No Sarvam key found. Put SARVAM_API_KEY in .env.local, or set MOCK_AI=true to try with sample words.");
@@ -90,7 +93,7 @@ async function main() {
   console.log(`Working on ${path.basename(input)} (${presetName}) ...`);
   const { report: r, output, voice, transcript, words, frames } = await cutVideo(input, path.join(root, "out", stem), settings, extraRanges(v.remove),
     v.captions ? (audio, chunks, speech) => listenOnce(audio, chunks, path.join(root, "out/cache"),
-      { mode: script === "english" ? "translit" : "codemix", language }, speech) : undefined);
+      { mode, language }, speech) : undefined);
   if (r.sound.noisyClip) console.log("Note: the room is almost as loud as the voice, so cuts are extra careful.");
   const s = (n: number) => n.toFixed(2) + " s";
   if (voice.speech.length === 0) console.log("Note: no speech was found, so nothing was removed as a pause.");

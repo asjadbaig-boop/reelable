@@ -1,0 +1,224 @@
+// npm run reel -- "<video>"      makes a finished reel (uses Sarvam, Gemini and Claude; answers are remembered)
+// npm run rerender -- <name>     makes it again after corrections. Never uses a paid service.
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { INR_PER_USD } from "../../shared/prices.ts";
+import { Edit, type Analysis, type Plan } from "../../shared/plan.ts";
+import { analyse } from "./analyse.ts";
+import { readAssets, readBrand, saveJson } from "./assets.ts";
+import { hash, once } from "./cache.ts";
+import { cutVideo, PRESETS } from "./cut.ts";
+import { findFaces, type FacePoint } from "./face.ts";
+import { FPS, probe } from "./ffmpeg.ts";
+import { askGemini, type Usage } from "./gemini.ts";
+import { measureGrade } from "./grade.ts";
+import { HeardWords, joinLanguages, languagePrompt, lettersOf, readWords, writeWords, type Phrase, type SpokenWord } from "./language.ts";
+import { listenOnce } from "./listen.ts";
+import { mockAnalysis, mockHeard, mockPlan } from "./mock.ts";
+import { askPlan, planPrompt } from "./planner.ts";
+import { mapTime, type Range } from "./ranges.ts";
+import { renderReel } from "./render-reel.ts";
+import { wavPart } from "./sarvam.ts";
+import { makeTimeline, renumber, type Scene } from "./timeline.ts";
+import { wordsAfterCut, type Word } from "./transcript.ts";
+
+const root = path.join(import.meta.dirname, "../..");
+const envFile = path.join(root, ".env.local");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const cache = path.join(root, "out/cache");
+const show = (p: string) => path.relative(process.cwd(), p);
+
+/** state.json: everything a free re-render needs, next to cut.mp4. */
+export type State = { name: string; input: string; assets: string; mock: boolean; frames: number; joins: number[];
+  words: SpokenWord[]; productVisible: Range[]; faces: FacePoint[]; photos: string[]; logo: string | null };
+
+type Cost = { service: string; what: string; inr: number; paidNow: boolean };
+const usageCost = (u: Usage, paidNow: boolean): Cost => ({ service: u.service, what: `${u.what} (${u.inputTokens} in, ${u.outputTokens} out)`, inr: u.costUsd * INR_PER_USD, paidNow });
+
+/** Phrases for the second hearing: speech with a pause of 0.25 s or more on both sides. */
+function phrasesOf(speech: Range[], seconds: number): Range[] {
+  const out: Range[] = [];
+  for (const s of speech) { const l = out.at(-1); if (l && s.start - l.end < 0.25) l.end = s.end; else out.push({ ...s }); }
+  return out.map((s) => ({ start: Math.max(0, s.start - 0.15), end: Math.min(seconds, s.end + 0.15) }));
+}
+
+async function make(input: string, name: string, assetsDir: string, keepAll: boolean) {
+  const mock = process.env.MOCK_AI === "true";
+  if (!mock) for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"])
+    if (!process.env[k]) throw new Error(`${k} is missing in .env.local.`);
+  const dir = path.join(root, "out", name), costs: Cost[] = [];
+  // Never lose the owner's corrections.
+  const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
+  for (const f of ["words.txt", "edit.json"]) if (existsSync(path.join(dir, f))) {
+    const keep = f.replace(".", `-before-${stamp}.`);
+    await copyFile(path.join(dir, f), path.join(dir, keep)); console.log(`Your earlier ${f} is kept as ${keep}.`);
+  }
+  await mkdir(dir, { recursive: true });
+  const assets = await readAssets(assetsDir);
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-"));
+  try {
+    let spoken: SpokenWord[] = [], analysis!: Analysis, plan!: Plan;
+    const seconds = (await probe(input)).duration;
+    const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech) => {
+      console.log("1/5 Listening ...");
+      const t = await listenOnce(audio, chunks, cache, { mode: "verbatim", language: "od-IN" }, speech);
+      if (!mock) costs.push({ service: "sarvam", what: "words and times", inr: t.costInr, paidNow: !t.fromCache });
+
+      console.log("2/5 Checking the language of each word ...");
+      const phrases: Phrase[] = [];
+      const parts = phrasesOf(speech, audio.length / 2 / 48000);
+      if (!mock) for (const part of parts) {
+        const p = await listenOnce(audio, [part], cache, { mode: "codemix", language: "unknown" }, speech, part);
+        phrases.push({ ...part, language: p.language, words: p.words });
+        costs.push({ service: "sarvam", what: "second hearing of a phrase", inr: p.costInr, paidNow: !p.fromCache });
+      }
+      if (mock) spoken = joinLanguages(t.words, mockHeard(t.words), []);
+      else {
+        const wav = wavPart(audio, { start: 0, end: audio.length / 2 / 48000 }), prompt = languagePrompt(t.words);
+        const heard = await once(cache, hash("languages-1", wav, prompt), () => askGemini({ what: "language of each word",
+          schema: HeardWords, parts: [{ type: "audio", data: wav.toString("base64"), mime_type: "audio/wav" }, { type: "text", text: prompt }] }));
+        costs.push(usageCost(heard.value.usage, !heard.fromCache));
+        spoken = joinLanguages(t.words, heard.value.value.words, phrases);
+      }
+
+      console.log("3/5 Watching the video ...");
+      if (mock) analysis = mockAnalysis(spoken, assets.photos.length);
+      else {
+        const files = await Promise.all([input, ...assets.photos].map((f) => readFile(f)));
+        const a = await once(cache, hash("analysis-1", ...files, JSON.stringify(spoken)), () => analyse(input, assets.photos, spoken, tmp));
+        costs.push(usageCost(a.value.usage, !a.fromCache));
+        analysis = a.value.value;
+      }
+
+      console.log("4/5 Planning the edit ...");
+      // The planner sees the words as they will be after the pauses are gone.
+      const kept = keepOf(audio.length / 2 / 48000, speech, spoken);
+      const numbered = wordsAfterCut(spoken, kept);
+      if (numbered.length !== spoken.length) throw new Error("A word was lost while planning.");
+      const length = kept.reduce((n, k) => n + k.end - k.start, 0);
+      const scene = (remove: number[]): Scene & { order: number[] } => sceneFor(spoken, kept, removedRanges(analysis, spoken, remove), analysis, assets.photos.length, assets.brand);
+      const check = (p: Plan) => {
+        const bad = p.removeWeakTakes.filter((n) => n > analysis.weakTakes.length || analysis.weakTakes[n - 1].sure < 0.8);
+        if (bad.length) return [`removeWeakTakes: ${bad.join(", ")} not in the list or less than 80% sure.`];
+        const s = scene(p.removeWeakTakes);
+        if (s.seconds < length * 0.6) return ["removeWeakTakes: more than 40% of the video would be gone."];
+        return makeTimeline(renumber(p, s.order), s).problems;
+      };
+      const inTime: Analysis = { ...analysis, productVisible: afterCut(analysis.productVisible, kept).map((r, i) => ({ ...r, what: analysis.productVisible[i]?.what ?? "" })) };
+      const request = { words: numbered, seconds: length, analysis: inTime, brand: assets.brand, photos: assets.photos.length };
+      if (mock) { plan = mockPlan(numbered); const bad = check(plan); if (bad.length) console.log(`Sample plan: ${bad.join(" ")}`); }
+      else {
+        const p = await once(cache, hash("plan-1", planPrompt(request), process.env.CLAUDE_MODEL ?? ""), () => askPlan(request, check));
+        for (const u of p.value.usage) costs.push(usageCost(u, !p.fromCache));
+        plan = p.value.plan;
+      }
+      if (keepAll) plan = { ...plan, removeWeakTakes: [] };
+      for (const n of plan.removeWeakTakes) {
+        const t = analysis.weakTakes[n - 1];
+        console.log(`Cut out: "${spoken.slice(t.fromWord - 1, t.toWord).map((w) => w.text).join(" ")}" (${t.kind}: ${t.reason}) Use --keep-all to bring it back.`);
+      }
+      const gone = removedRanges(analysis, spoken, plan.removeWeakTakes);
+      return { ...t, words: spoken, extraRemove: gone };
+    });
+
+    const words = cut.words as SpokenWord[], order = words.map((w) => w.id);
+    const keep = cut.report.kept.map((k) => ({ start: k.start, end: k.end }));
+    let at = 0; const joins = keep.slice(0, -1).map((k) => at += k.end - k.start);
+    const small = await probe(cut.output);
+    const faces = await findFaces(cut.output, small.width, small.height, 6);
+    const state: State = { name, input: path.basename(input), assets: path.relative(root, assetsDir), mock, frames: cut.frames, joins, words,
+      productVisible: afterCut(analysis.productVisible, keep), faces, photos: assets.photos.map((p) => path.relative(root, p)), logo: assets.logo && path.relative(root, assets.logo) };
+    const edit: Edit = { plan: renumber(plan, order), grade: await measureGrade(cut.output, faces),
+      music: { on: true, file: assets.music ? path.relative(root, assets.music) : "", startSeconds: 0, underSpeech: -34, endCard: -21 } };
+    await saveJson(path.join(dir, "state.json"), state);
+    await saveJson(path.join(dir, "edit.json"), edit);
+    await saveJson(path.join(dir, "analysis.json"), analysis);
+    await writeFile(path.join(dir, "words.txt"), writeWords(words, name));
+    const total = costs.reduce((n, c) => n + c.inr, 0), now = costs.filter((c) => c.paidNow).reduce((n, c) => n + c.inr, 0);
+    if (!mock) await saveJson(path.join(dir, "cost.json"), { totalInr: round(total), paidInThisRunInr: round(now), inrPerUsd: INR_PER_USD, items: costs.map((c) => ({ ...c, inr: round(c.inr) })) });
+
+    console.log("5/5 Drawing the reel ...");
+    await finish(dir);
+    console.log(`\nWords (${words.length}), CHECK = doubtful:`);
+    words.forEach((w, i) => console.log(`  ${String(i + 1).padStart(2)}  ${w.language.padEnd(7)} ${w.doubt ? "CHECK" : "     "} ${w.text}${w.doubt ? `   <- ${w.doubt}` : ""}`));
+    for (const c of analysis.concerns) console.log(`Note: ${c}`);
+    console.log(mock ? "\nSample answers were used. Nothing was paid." : `\nCost of this reel: Rs ${total.toFixed(2)} (paid in this run: Rs ${now.toFixed(2)})`);
+    console.log(`Clip was ${seconds.toFixed(1)} s. Correct words in ${show(path.join(dir, "words.txt"))}, then: npm run rerender -- ${name}`);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+}
+
+const round = (n: number) => Math.round(n * 10000) / 10000;
+
+/** Rough version of the pause removal, only so the planner can think in final times. */
+function keepOf(seconds: number, speech: Range[], words: Word[]): Range[] {
+  const pad = PRESETS.normal.padding, out: Range[] = [];
+  for (const s of [...speech, ...words].map((r) => ({ start: Math.max(0, r.start - pad), end: Math.min(seconds, r.end + pad) })).sort((a, b) => a.start - b.start)) {
+    const l = out.at(-1);
+    if (l && s.start - l.end < PRESETS.normal.minSilence - 2 * pad) l.end = Math.max(l.end, s.end); else out.push(s);
+  }
+  return out;
+}
+
+/** The sound of a weak take, up to the middle of the quiet on both sides. */
+export function removedRanges(a: Analysis, words: Word[], takes: number[]): Range[] {
+  return takes.flatMap((n) => {
+    const t = a.weakTakes[n - 1], first = t && words[t.fromWord - 1], last = t && words[t.toWord - 1];
+    if (!first || !last) return [];
+    const before = words[t.fromWord - 2]?.end ?? 0, next = words[t.toWord]?.start ?? last.end + 0.3;
+    return [{ start: Math.max((before + first.start) / 2, first.start - 0.15), end: Math.min((last.end + next) / 2, last.end + 0.3) }];
+  });
+}
+
+function minus(keep: Range[], gone: Range[]): Range[] {
+  return gone.reduce((k, g) => k.flatMap((r) => [{ start: r.start, end: Math.min(r.end, g.start) }, { start: Math.max(r.start, g.end), end: r.end }].filter((x) => x.end - x.start > 0.02)
+    .filter((x, i, a) => i === 0 || x.start !== a[0].start)), keep);
+}
+
+function afterCut(times: Range[], keep: Range[]): Range[] {
+  return times.flatMap((v) => keep.flatMap((k) => {
+    const start = Math.max(v.start, k.start), end = Math.min(v.end, k.end);
+    const at = end > start ? mapTime(start, keep) : null;
+    return at === null ? [] : [{ start: at, end: at + end - start }];
+  }));
+}
+
+function sceneFor(spoken: SpokenWord[], kept: Range[], gone: Range[], a: Analysis, photos: number, brand: Scene["brand"]) {
+  const keep = minus(kept, gone), words = wordsAfterCut(spoken, keep);
+  let at = 0; const joins = keep.slice(0, -1).map((k) => at += k.end - k.start);
+  return { words, order: words.map((w) => w.id), photos, brand, joins, seconds: keep.reduce((n, k) => n + k.end - k.start, 0), productVisible: afterCut(a.productVisible, keep) };
+}
+
+/** The free part. Reads only files. */
+async function finish(dir: string) {
+  const state: State = JSON.parse(await readFile(path.join(dir, "state.json"), "utf8"));
+  const e = Edit.safeParse(JSON.parse(await readFile(path.join(dir, "edit.json"), "utf8")));
+  if (!e.success) throw new Error(`edit.json: ${z.prettifyError(e.error)}`);
+  const texts = readWords(await readFile(path.join(dir, "words.txt"), "utf8"), state.words.length);
+  const words = state.words.map((w, i) => ({ ...w, text: texts[i], language: lettersOf(texts[i]) ?? w.language }));
+  const brand = await readBrand(path.join(root, state.assets));
+  await renderReel({ root, dir, state, edit: e.data, words, brand });
+}
+
+async function main() {
+  const { values: v, positionals } = parseArgs({ allowPositionals: true, options: {
+    rerender: { type: "boolean" }, name: { type: "string" }, assets: { type: "string" }, "keep-all": { type: "boolean" } } });
+  const clean = (t: string) => t.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "reel";
+  if (positionals.length !== 1) throw new Error('Use: npm run reel -- "test-clips/<file>" [--name <text>] [--assets <folder>] [--keep-all]\n  or: npm run rerender -- <name>');
+  if (v.rerender) {
+    // Without keys a paid call is impossible, not just unlikely.
+    for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
+    const dir = path.join(root, "out", clean(positionals[0]));
+    if (!existsSync(path.join(dir, "state.json"))) throw new Error(`There is no reel called "${positionals[0]}" in /out. Make it first with npm run reel.`);
+    await finish(dir);
+    console.log("Paid services used: none.");
+    return;
+  }
+  const input = path.resolve(positionals[0]);
+  if (!existsSync(input)) throw new Error(`File not found: ${positionals[0]} (put quotes around names with spaces)`);
+  await make(input, clean(v.name ?? path.parse(input).name) + (process.env.MOCK_AI === "true" ? "-MOCK" : ""), path.resolve(v.assets ?? path.join(root, "test-assets")), v["keep-all"] ?? false);
+}
+if (import.meta.main) main().catch((e) => { console.error(`\nStopped: ${e instanceof Error ? e.message : e}`); process.exitCode = 1; });

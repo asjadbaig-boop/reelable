@@ -3,7 +3,8 @@ import type { Range } from "./ranges.ts";
 import { sarvamCostInr } from "../../shared/prices.ts";
 import { fillMissingTimes, type RawWord, type Word } from "./transcript.ts";
 
-export type Mode = "translit" | "codemix";
+/** verbatim = word for word, numbers stay as spoken words. */
+export type Mode = "translit" | "codemix" | "verbatim";
 export type Transcript = {
   words: Word[]; text: string; language: string | null; languageProbability: number | null;
   model: string; mode: Mode; askedLanguage: string; costInr: number; mock: boolean;

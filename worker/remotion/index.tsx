@@ -1,45 +1,36 @@
-import { AbsoluteFill, Composition, OffthreadVideo, registerRoot, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { visibleLength, type Page } from "../src/pages.ts";
-import { FONT } from "./fonts.ts";
+import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
+import { AbsoluteFill, cancelRender, Composition, continueRender, delayRender, OffthreadVideo, registerRoot, staticFile } from "remotion";
+import type { Page } from "../src/pages.ts";
+import { Captions } from "./captions.tsx";
+import { fontsReady } from "./fonts.ts";
+import { NewArrival, type NewArrivalProps } from "./new-arrival.tsx";
+
+/** No picture is taken before the fonts are there and the text has been measured with them. */
+function withFonts<P extends object>(Part: ComponentType<P>) {
+  return (props: P) => {
+    const [wait] = useState(() => delayRender("Loading fonts"));
+    const [ready, setReady] = useState(false);
+    useEffect(() => { fontsReady.then(() => setReady(true), cancelRender); }, []);
+    useLayoutEffect(() => { if (ready) continueRender(wait); }, [ready, wait]);
+    return ready ? <Part {...props} /> : null;
+  };
+}
 
 export type ReelProps = { video: string | null; frames: number; pages: Page[]; accent: string };
-
-/** Clear of Instagram's name and caption at the bottom, and its buttons on the right. */
-const SAFE = { bottom: 400, left: 70, right: 150 };
-
-const Captions = ({ pages, accent }: { pages: Page[]; accent: string }) => {
-  const { fps, width } = useVideoConfig();
-  const t = (useCurrentFrame() + 0.5) / fps;
-  const page = pages.find((p) => t >= p.start && t < p.end);
-  if (!page) return null;
-  // The word being spoken; between two words the last one stays lit.
-  const current = page.words.findLastIndex((w) => t >= w.start);
-  const longest = Math.max(...page.words.map((w) => visibleLength(w.text)));
-  const room = width - SAFE.left - SAFE.right;
-  const size = Math.min(88, room / (longest * 0.72));
-  return (
-    <AbsoluteFill style={{ justifyContent: "flex-end", paddingBottom: SAFE.bottom, paddingLeft: SAFE.left, paddingRight: SAFE.right }}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", columnGap: size * 0.28,
-        fontFamily: FONT, fontWeight: 800, fontSize: size, lineHeight: 1.4 }}>
-        {page.words.map((w, i) => (
-          <span key={i} style={{ color: i === current ? accent : "white", whiteSpace: "nowrap",
-            WebkitTextStroke: `${size * 0.16}px rgba(0,0,0,0.9)`, paintOrder: "stroke fill", strokeLinejoin: "round",
-            textShadow: "0 4px 18px rgba(0,0,0,0.55)" }}>{w.text}</span>
-        ))}
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const Reel = ({ video, pages, accent }: ReelProps) => (
+const Plain = withFonts(({ video, pages, accent }: ReelProps) => (
   <AbsoluteFill style={{ backgroundColor: "#666" }}>
     {video ? <OffthreadVideo muted src={staticFile(video)} /> : null}
     <Captions pages={pages} accent={accent} />
   </AbsoluteFill>
-);
-
-const defaults: ReelProps = { video: null, frames: 30, pages: [], accent: "#FFD60A" };
-registerRoot(() => (
-  <Composition id="Reel" component={Reel} width={1080} height={1920} fps={30} durationInFrames={30}
-    defaultProps={defaults} calculateMetadata={({ props }) => ({ durationInFrames: props.frames })} />
 ));
+const Arrival = withFonts(NewArrival);
+
+const size = { width: 1080, height: 1920, fps: 30, durationInFrames: 30 };
+const length = ({ props }: { props: { frames: number } }) => ({ durationInFrames: props.frames });
+const plain: ReelProps = { video: null, frames: 30, pages: [], accent: "#FFD60A" };
+const arrival: NewArrivalProps = { video: "", speechFrames: 30, frames: 30, pages: [], timeline: { hook: null, cards: [], zooms: [] }, path: [], joins: [],
+  brand: { businessName: "", price: "", offer: "", phone: "" }, callToAction: "", color: "#000", ink: "#fff", accent: "#FFD60A", logo: null, photos: [], hookBottom: 600 };
+registerRoot(() => <>
+  <Composition id="Reel" component={Plain} {...size} defaultProps={plain} calculateMetadata={length} />
+  <Composition id="NewArrival" component={Arrival} {...size} defaultProps={arrival} calculateMetadata={length} />
+</>);

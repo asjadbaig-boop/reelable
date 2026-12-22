@@ -11,7 +11,7 @@ export function makePages(words: Word[], o = { maxWords: 4, maxLetters: 20, maxG
   const groups: Word[][] = [];
   for (const w of words) {
     const g = groups.at(-1), last = g?.at(-1);
-    const fits = g && last && g.length < o.maxWords && w.start - last.end <= o.maxGap
+    const fits = g && last && g.length < o.maxWords && !w.afterPause && w.start - last.end <= o.maxGap
       && !/[.?!।]$/.test(last.text)
       && visibleLength([...g, w].map((x) => x.text).join(" ")) <= o.maxLetters;
     if (fits) g.push(w); else groups.push([w]);

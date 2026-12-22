@@ -30,7 +30,7 @@ export const PRESETS: Record<string, Settings> = {
 export async function cutVideo(
   input: string, outBase: string, settings: Settings, extraRemove: Range[] = [],
   /** Phase 2: gets the original sound and the places with speech, returns the words. */
-  listen?: (audio: Float32Array, chunks: Range[], speech: Range[]) => Promise<Transcript>,
+  listen?: (audio: Float32Array, chunks: Range[], speech: Range[]) => Promise<Transcript & { extraRemove?: Range[] }>,
 ) {
   const started = performance.now();
   const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-cut-"));
@@ -47,7 +47,7 @@ export async function cutVideo(
     const transcript = listen && heard.length ? await listen(p.audio, chunkSpeech(heard, seconds), voice.speech) : null;
     const decided = transcript ? speechWithWords(voice.speech, voice.unsure, transcript.words, seconds)
       : { speech: voice.speech, extraRemove: [] };
-    const plan = planCuts(decided.speech, p.frames, FPS, { ...settings, padding }, [...extraRemove, ...decided.extraRemove]);
+    const plan = planCuts(decided.speech, p.frames, FPS, { ...settings, padding }, [...extraRemove, ...decided.extraRemove, ...(transcript?.extraRemove ?? [])]);
     if (plan.keep.length === 0) throw new Error("Nothing would be left after cutting.");
     await mkdir(path.dirname(outBase), { recursive: true });
     const output = `${outBase}.mp4`;

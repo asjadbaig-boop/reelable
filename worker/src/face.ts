@@ -7,10 +7,10 @@ export const FACE_FPS = 3;
 const MODEL = path.join(import.meta.dirname, "../assets/models/yunet.onnx");
 
 /** Face centre as a fraction of the picture (0..1). */
-export type FacePoint = { t: number; x: number; y: number };
+export type FacePoint = { t: number; x: number; y: number; w?: number; h?: number };
 
 /** Find the main face a few times per second with a small local model. */
-export async function findFaces(video: string, width: number, height: number): Promise<FacePoint[]> {
+export async function findFaces(video: string, width: number, height: number, fps = FACE_FPS): Promise<FacePoint[]> {
   const session = await ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 });
   const scale = SIZE / Math.max(width, height);
   const w = Math.round(width * scale), h = Math.round(height * scale);
@@ -41,20 +41,20 @@ export async function findFaces(video: string, width: number, height: number): P
         best = rank;
         face = {
           t, x: ((i % cols) + box[i * 4]) * stride / w,
-          y: (Math.floor(i / cols) + box[i * 4 + 1]) * stride / h,
+          y: (Math.floor(i / cols) + box[i * 4 + 1]) * stride / h, w: bw / w, h: bh / h,
         };
       }
     }
     if (face) points.push(face);
   };
 
-  await ffmpeg(["-loglevel", "error", "-i", video, "-vf", `fps=${FACE_FPS}:round=down,scale=${w}:${h}`,
+  await ffmpeg(["-loglevel", "error", "-i", video, "-vf", `fps=${fps}:round=down,scale=${w}:${h}`,
     "-pix_fmt", "bgr24", "-f", "rawvideo", "-"], (chunk) => {
     held = Buffer.concat([held, chunk]);
     while (held.length >= bytes) {
       const frame = Buffer.from(held.subarray(0, bytes));
       held = held.subarray(bytes);
-      const t = index++ / FACE_FPS;
+      const t = index++ / fps;
       work = work.then(() => detect(frame, t));
     }
   });

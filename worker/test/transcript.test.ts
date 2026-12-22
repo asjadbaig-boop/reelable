@@ -47,6 +47,10 @@ test("word times move with the cut", () => {
   assert.deepEqual(r.map((x) => x.text), ["a", "b"]);
   close(r[0].start, 0); close(r[1].start, 1); close(r[1].end, 1.5);
 });
+test("a new line starts where the speaker paused, even when the pause was cut out", () => {
+  const r = wordsAfterCut([w("kariba", 1, 1.5), w("au", 5, 5.3), w("kana", 5.3, 5.6)], [{ start: 1, end: 1.6 }, { start: 4.9, end: 6 }]);
+  assert.deepEqual(makePages(r).map((p) => p.words.length), [1, 2]);
+});
 test("lines break at pauses, sentence ends, and length, and never overlap", () => {
   const p = makePages([w("ek", 0, .3), w("do", .3, .6), w("teen.", .6, .9), w("chaar", .9, 1.2), w("paanch", 2.5, 3),
     w("bahutbahutlamba", 3, 3.5), w("shabd", 3.5, 4)]);

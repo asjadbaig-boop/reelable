@@ -7,6 +7,8 @@
   "scripts": {
     "cut": "node worker/src/cli.ts",
     "captions": "node worker/src/cli.ts --captions",
+    "reel": "node worker/src/reel.ts",
+    "rerender": "node worker/src/reel.ts --rerender",
     "sarvam-test": "node worker/src/sarvam-test.ts",
     "test": "node --test --test-concurrency=3 \"worker/test/*.test.ts\"",
     "typecheck": "tsc -p worker"

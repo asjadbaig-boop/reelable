@@ -1,7 +1,13 @@
 // Words and their times. Pure functions, no network.
 import { mapTime, mergeRanges, type Range } from "./ranges.ts";
 
-export type Word = { text: string; start: number; end: number };
+export type Word = {
+  text: string; start: number; end: number;
+  /** The speaker paused before this word (the pause itself may be cut out). */
+  afterPause?: boolean;
+  /** An important word, shown stronger. */
+  strong?: boolean;
+};
 export type RawWord = { text: string; start: number | null; end: number | null };
 
 /** Sarvam sometimes cannot time a word. Share the space between its neighbours. */
@@ -61,17 +67,20 @@ export function speechWithWords(speech: Range[], unsure: Range[], words: Word[],
 }
 
 /** Move words to the cut video. Fillers and words that were removed disappear. */
-export function wordsAfterCut(words: Word[], keep: Range[]): Word[] {
+export function wordsAfterCut<W extends Word>(words: W[], keep: Range[]): W[] {
   const total = keep.reduce((n, k) => n + k.end - k.start, 0);
-  const out: Word[] = [];
+  const out: W[] = [];
+  let before = -Infinity;
   for (const w of words) {
     if (isFiller(w.text)) continue;
+    const afterPause = w.start - before > 0.45;
+    before = w.end;
     // Use the largest part of the word that survived.
     const part = keep.map((k) => ({ start: Math.max(k.start, w.start), end: Math.min(k.end, w.end) }))
       .sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
     if (!part || part.end <= part.start) continue;
     const start = mapTime(part.start, keep)!;
-    out.push({ text: w.text, start, end: Math.min(total, start + part.end - part.start) });
+    out.push({ ...w, start, end: Math.min(total, start + part.end - part.start), afterPause });
   }
   // Times never go backwards.
   for (let i = 1; i < out.length; i++) {
