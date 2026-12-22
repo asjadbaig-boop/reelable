@@ -54,8 +54,12 @@ const NAMES = { odia: "Odia", hindi: "Hindi", english: "English" };
 const plain = (t: string) => t.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 const overlap = (a: Word, b: Word) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
 
-export const languagePrompt = (words: Word[]) => `The speaker is from Odisha, India and mixes Odia, Hindi and English, sometimes inside one sentence.
-A speech recogniser found these words. The times are right, but it wrote everything in Odia letters, and it may have changed a Hindi word into an Odia one.
+const WROTE = {
+  odia: "it wrote everything in Odia letters, and it may have changed a Hindi word into an Odia one",
+  hindi: "it was told to expect Hindi: it wrote everything in Devanagari, also the English words, and it may have changed an Odia word into a Hindi one",
+};
+export const languagePrompt = (words: Word[], main: "odia" | "hindi" = "odia") => `The speaker is from Odisha, India and mixes Odia, Hindi and English, sometimes inside one sentence.
+A speech recogniser found these words. The times are right, but ${WROTE[main]}.
 
 ${words.map((w, i) => `${i + 1}. ${w.start.toFixed(2)}-${w.end.toFixed(2)} s: ${w.text}`).join("\n")}
 

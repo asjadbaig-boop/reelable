@@ -14,7 +14,9 @@ export const mockAnalysis = (words: Word[], photos: number): Analysis => ({
 });
 
 export function mockPlan(words: Word[]): Plan {
-  const from = words.findIndex((w) => w.start > 3) + 1 || 1;
-  return { hook: { show: "offer", fromWord: 1, toWord: 1 }, removeWeakTakes: [], productCards: [{ photo: 1, fromWord: from, toWord: Math.min(words.length, from + 5) }],
-    zooms: [{ fromWord: words.length, toWord: words.length }], highlightWords: [Math.min(5, words.length)], callToAction: "DM us to order", reason: "Sample plan." };
+  const n = words.length, at = (t: number) => Math.max(1, words.findIndex((w) => w.start > t) + 1), from = at(3.2), hero = Math.min(n - 1, at(9.5));
+  return { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [],
+    showcases: [{ photo: 1, fromWord: from, toWord: Math.min(n, from + 6), priceAtWord: Math.min(n, from + 2), offerAtWord: Math.min(n, from + 3) }],
+    offerStrips: [], heroWords: [{ fromWord: hero, toWord: Math.min(n, hero + 2), icon: "place" }],
+    zooms: [{ fromWord: n, toWord: n, kind: "punch" }], highlightWords: [Math.min(5, n)], callToAction: "Visit our shop today", reason: "Sample plan." };
 }

@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Plan } from "../../shared/plan.ts";
-import { Brand } from "../../shared/plan.ts";
+import { Brand, Plan, upgradePlan } from "../../shared/plan.ts";
+import { cutPixels } from "../src/cutout.ts";
 import { joinLanguages, lettersOf, readWords, writeWords } from "../src/language.ts";
-import { facePath, head, pathAt, touches, videoPlace, CAPTION, PANEL } from "../src/layout.ts";
-import { inkOn } from "../src/render-reel.ts";
+import { face, facePath, freeZone, head, pathAt, SAFE, touches, videoPlace, zoomAt, CAPTION, DEAL, PANEL, PRODUCT, W } from "../src/layout.ts";
+import { captionPages, inkOn, keyMoments, logoCorner } from "../src/render-reel.ts";
 import { removedRanges } from "../src/reel.ts";
+import { freePlaces } from "../src/planner.ts";
+import { cuesFor, effectTrack } from "../src/sfx.ts";
 import { makeTimeline, renumber, type Scene } from "../src/timeline.ts";
 import type { Word } from "../src/transcript.ts";
 
 const words: Word[] = Array.from({ length: 12 }, (_, i) => ({ text: `w${i + 1}`, start: i, end: i + 0.8 }));
 const brand = Brand.parse({ price: "₹3,000", offer: "Buy 1 Get 1 Free" });
-const plan: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1 }, removeWeakTakes: [], productCards: [{ photo: 1, fromWord: 5, toWord: 7 }],
-  zooms: [], highlightWords: [5], callToAction: "DM us to order", reason: "" };
+const plan: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [],
+  showcases: [{ photo: 1, fromWord: 5, toWord: 7, priceAtWord: 5, offerAtWord: 6 }], offerStrips: [], heroWords: [], zooms: [], highlightWords: [5], callToAction: "DM us to order", reason: "" };
 const scene: Scene = { words, photos: 1, brand, seconds: 12, productVisible: [], joins: [3, 8] };
 const problems = (p: Partial<Plan>, s: Partial<Scene> = {}) => makeTimeline({ ...plan, ...p }, { ...scene, ...s }).problems.join(" ");
 
@@ -20,26 +22,45 @@ test("a good plan has no problems and gets times", () => {
   const r = makeTimeline(plan, scene);
   assert.deepEqual(r.problems, []);
   assert.equal(r.timeline.hook?.text, "Buy 1 Get 1 Free");
-  assert.ok(Math.abs(r.timeline.cards[0].start - 3.9) < 1e-9 && r.timeline.cards[0].end >= 6.8);
+  const [c] = r.timeline.showcases;
+  assert.ok(Math.abs(c.start - 3.85) < 1e-9 && c.end >= 6.8 && c.price > c.start && c.offer >= c.price + 0.3 && c.offer <= c.end - 1);
 });
+const show1 = plan.showcases[0];
 test("bad plans are refused with a reason", () => {
-  assert.match(problems({ productCards: [{ photo: 2, fromWord: 5, toWord: 6 }] }), /photo 2 does not exist/);
-  assert.match(problems({ productCards: [{ photo: 1, fromWord: 5, toWord: 40 }] }), /do not exist/);
-  assert.match(problems({ productCards: [{ photo: 1, fromWord: 3, toWord: 12 }] }), /too long/);
-  assert.match(problems({ productCards: [] }), /At least one/);
+  assert.match(problems({ showcases: [{ ...show1, photo: 2 }] }), /photo 2 does not exist/);
+  assert.match(problems({ showcases: [{ ...show1, toWord: 40 }] }), /do not exist/);
+  assert.match(problems({ showcases: [{ ...show1, fromWord: 4, toWord: 12 }] }), /too long/);
+  assert.match(problems({ showcases: [{ ...show1, fromWord: 9, toWord: 11 }] }), /end card follows/);
+  assert.match(problems({ hook: { ...plan.hook, kickerFrom: 1, kickerTo: 2 } }), /said later/);
+  assert.match(problems({ showcases: [] }), /At least one/);
   assert.match(problems({}, { productVisible: [{ start: 5, end: 5.5 }] }), /visible in the video/);
-  assert.match(problems({ hook: { show: "quote", fromWord: 1, toWord: 9 } }), /at most 6/);
+  assert.match(problems({ hook: { ...plan.hook, show: "quote", fromWord: 1, toWord: 9 } }), /at most 6/);
+  assert.match(problems({ heroWords: [{ fromWord: 6, toWord: 7, icon: "star" }] }), /too close to showcase/);
+  assert.match(problems({ heroWords: [{ fromWord: 1, toWord: 2, icon: "star" }] }), /during the hook/);
+  assert.match(problems({ offerStrips: [{ fromWord: 10, toWord: 11, show: "both" }] }, { productVisible: [{ start: 9, end: 10 }] }), /offer strip 1: the product is visible/);
 });
 test("an empty brand field is hidden, not invented", () => {
   assert.equal(makeTimeline(plan, { ...scene, brand: Brand.parse({}) }).timeline.hook, null);
   assert.throws(() => Brand.parse({ prise: "10" }));
 });
-test("a zoom fills the piece between two cuts", () => {
-  assert.deepEqual(makeTimeline({ ...plan, zooms: [{ fromWord: 5, toWord: 5 }] }, scene).timeline.zooms, [{ start: 3, end: 8 }]);
+test("a zoom starts on its word, ends at a near cut, and stays out of the product scene", () => {
+  const zooms = [{ fromWord: 9, toWord: 9, kind: "punch" as const }, { fromWord: 5, toWord: 6, kind: "slow" as const }, { fromWord: 10, toWord: 11, kind: "slow" as const }];
+  const z = makeTimeline({ ...plan, zooms }, { ...scene, joins: [3, 9] }).timeline.zooms;
+  assert.deepEqual(z.map((q) => [q.kind, q.hard]), [["punch", true], ["slow", true]].slice(0, z.length)); assert.equal(z[0].end, 9);
+  assert.equal(zoomAt(z, z[0].start - 0.01), 1); assert.ok(zoomAt(z, z[0].start + 0.3) > 1.1); assert.equal(zoomAt(z, 9), 1);
+});
+test("Claude is told where a product scene fits", () => {
+  const analysis = { productVisible: [{ start: 6.5, end: 7 }] } as any;
+  assert.deepEqual(freePlaces({ words, seconds: 12, analysis }).map((p) => [p.from, p.to]), [[4, 6]]);
+});
+test("an old plan with product cards still works", () => {
+  const { showcases, offerStrips, heroWords, ...old } = plan, { kickerFrom, kickerTo, ...hook } = plan.hook;
+  const p = Plan.parse(upgradePlan({ ...old, hook, productCards: [{ photo: 1, fromWord: 5, toWord: 7 }], zooms: [{ fromWord: 9, toWord: 10 }] }));
+  assert.deepEqual(makeTimeline(p, scene).problems, []); assert.equal(upgradePlan(plan), plan);
 });
 test("word numbers follow a removed take", () => {
   const p = renumber({ ...plan, highlightWords: [2, 5] }, [1, 4, 5, 6, 7]);
-  assert.deepEqual([p.productCards[0].fromWord, p.productCards[0].toWord, p.highlightWords], [3, 5, [3]]);
+  assert.deepEqual([p.showcases[0].fromWord, p.showcases[0].toWord, p.showcases[0].offerAtWord, p.highlightWords], [3, 5, 4, [3]]);
 });
 test("a removed take never touches the words around it", () => {
   const a = { weakTakes: [{ fromWord: 2, toWord: 3, kind: "repeat", reason: "", sure: 1 }] } as any;
@@ -80,10 +101,45 @@ test("a close face is moved above the captions, and moves at a cut, not before i
 });
 test("the video always fills its window", () => {
   for (const x of [0, 540, 1080]) for (const card of [0, 0.3, 0.7, 1]) for (const zoom of [1, 1.07]) {
-    const v = videoPlace({ t: 0, piece: 0, x, y: 900, shift: 0 }, card, zoom);
+    const v = videoPlace({ t: 0, piece: 0, x, y: 900, shift: 0, chin: 1300 }, card, zoom);
     assert.ok(v.x <= 0.01 && v.x + 1080 * v.scale >= v.box.w - 0.01 && v.y <= 0.01 && v.y + 1920 * v.scale >= v.box.h - 0.01);
   }
   assert.ok(PANEL.y + PANEL.h < CAPTION.top);
+});
+test("zooming never pushes the chin into the captions", () => {
+  for (const y of [500, 800, 1000]) for (const zoom of [1.05, 1.14]) {
+    const chin = y + 380, v = videoPlace({ t: 0, piece: 0, x: 540, y, shift: 0, chin }, 0, zoom);
+    assert.ok(chin * v.scale + v.y <= Math.max(chin, CAPTION.top) + 0.01, `${y} ${zoom}`);
+  }
+});
+test("graphics get the free room and stay in the safe area", () => {
+  const low = Array.from({ length: 6 }, (_, i) => ({ t: i / 6, x: 0.45, y: 0.36, w: 0.45, h: 0.35 })), high = low.map((f) => ({ ...f, y: 0.62, w: 0.25, h: 0.2 }));
+  for (const [faces, above] of [[low, false], [high, true]] as const) {
+    const z = freeZone(faces, facePath(faces), [], [], 0, 1);
+    assert.equal(z.y === SAFE.top, above); assert.ok(z.y >= SAFE.top && z.y + z.h <= CAPTION.top && z.x >= SAFE.left);
+    assert.ok(faces.every((f) => above ? head(f).y >= z.y + z.h : face(f).y + face(f).h <= z.y));
+  }
+  assert.ok(DEAL.x + DEAL.w <= W - SAFE.right && DEAL.y + DEAL.h <= CAPTION.top && PRODUCT.x + PRODUCT.w < PANEL.x && PANEL.x + PANEL.w <= W - SAFE.left);
+  assert.equal(logoCorner([{ box: { x: 0, y: 200, w: 500, h: 500 } }]), "right"); assert.equal(logoCorner([{ box: { x: 700, y: 200, w: 380, h: 500 } }]), "left");
+});
+test("large words replace the caption, and no line runs across them", () => {
+  const w = words.map((x) => ({ ...x, start: x.start * 0.4, end: x.start * 0.4 + 0.35 })) as any, h = { start: 1.15, end: 2.6, icon: "none" as const, words: w.slice(3, 5), from: 4, to: 5 };
+  const pages = captionPages(w, [h]), texts = pages.map((p) => p.words.map((x) => x.text).join(" "));
+  assert.ok(!texts.join(" ").split(" ").some((x) => x === "w4" || x === "w5")); assert.ok(!texts.some((x) => x.includes("w3 w6")));
+  assert.ok(pages.every((p) => p.end <= h.start + 1e-9 || p.start >= h.start)); assert.equal(texts.join(" ").split(" ").length, 10);
+});
+test("sounds follow the graphics; hidden fields make no sound; the track has the right length", () => {
+  const { timeline } = makeTimeline(plan, scene), all = cuesFor(timeline, 12, { price: true, offer: true }), none = cuesFor(timeline, 12, { price: false, offer: false });
+  assert.ok(all.some((c) => c.effect === "ding" && c.t === timeline.showcases[0].offer)); assert.ok(none.length < all.length && none.every((c) => c.t >= 0));
+  const track = effectTrack(all, 15.8); assert.equal(track.length, 15.8 * 48000);
+  const peak = track.reduce((m, v) => Math.max(m, Math.abs(v)), 0); assert.ok(peak > 0.02 && peak < 0.5, String(peak));
+  assert.ok(keyMoments(timeline, [], 12).every((m, i, a) => i === 0 || m.t >= a[i - 1].t));
+});
+test("a plain background is removed, white inside the product stays; a busy one is refused", () => {
+  const w = 60, h = 60, make = (f: (x: number, y: number) => number[]) => ({ w, h, data: Uint8Array.from(Array.from({ length: w * h }, (_, i) => [...f(i % w, Math.floor(i / w)), 255]).flat()) });
+  const r = cutPixels(make((x, y) => x > 28 && x < 32 && y > 28 && y < 32 ? [255, 255, 255] : x > 14 && x < 45 && y > 14 && y < 45 ? [20, 60, 200] : [255, 255, 255]))!;
+  assert.deepEqual(r.box, { x: 15, y: 15, w: 30, h: 30 }); assert.equal(r.data[(30 * w + 30) * 4 + 3], 255); assert.equal(r.data[3], 0);
+  assert.equal(cutPixels(make((x, y) => [x * 4, y * 4, (x * y) % 255])), null);
 });
 test("small helpers", () => {
   assert.ok(touches({ x: 0, y: 0, w: 100, h: 100 }, { x: 40, y: 40, w: 5, h: 5 }));

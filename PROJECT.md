@@ -37,7 +37,7 @@ The web app never processes video. The worker makes only outgoing connections, s
 ```
 /web                   Next.js app (Phase 4)
 /worker/src            video pipeline (Phase 1: the cutter)
-/worker/remotion       captions and the New arrival template, drawn with Remotion
+/worker/remotion      the New arrival template; reusable parts are in /worker/remotion/parts
 /worker/test           automatic tests
 /worker/assets/models  two small local models: voice detector, face detector
 /worker/assets/music   licensed music tracks (not in Git, from Phase 4)
@@ -161,7 +161,15 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 
 ### The reel (Phase 3)
 
-`npm run reel -- "test-clips/<file>" [--name x] [--assets folder] [--keep-all]` makes a folder `/out/<name>`:
+`npm run reel -- "test-clips/<file>" [options]` makes a folder `/out/<name>`. Options:
+
+- `--name x`, `--assets folder`
+- `--language hindi` or `odia` (default): the main language of the speaker. Other languages in the sentence still get their own letters
+- `--photo <file name>`: use only this product photo (can be repeated)
+- `--stills`: draw only pictures of the key moments, into `/out/<name>/stills`. Also works with `rerender`
+- `--words-only`: stop after the words and show them with the cost
+- `--keep-all`: cut nothing that was said
+
 
 | File | What it is |
 | --- | --- |
@@ -169,7 +177,7 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | `words.txt` | Every word with its language. Correct the text, then re-render |
 | `edit.json` | The plan, colour, music. Can be changed by hand |
 | `before-after.jpg` | Colour: top row before, bottom row after |
-| `cost.json` | What each service cost for this reel |
+| `cost.json` | What each service cost for this reel, and the seconds of the last run |
 | `analysis.json`, `state.json`, `cut.mp4`, `cut.json` | Needed for a re-render, do not change |
 
 `npm run rerender -- <name>` draws it again from these files, `brand.json` and the photos. It removes the keys from memory first, so it cannot call a paid service. A full run keeps old `words.txt` and `edit.json` as `...-before-<date>`. All AI answers are remembered in `/out/cache`.
@@ -181,16 +189,20 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | `planner.ts`, `/shared/plan.ts` | Claude's rules, one retry with the reasons, Zod forms |
 | `timeline.ts` | Word numbers to times; refuses plans that break the rules |
 | `layout.ts` | Places on the screen, safe area, keeping the face free |
-| `grade.ts`, `music.ts`, `assets.ts`, `render-reel.ts` | Colour, sound, logo and files, final video |
+| `cutout.ts` | Takes a plain background off the product photo and logo, on this computer. Not clean: the photo is shown on a card |
+| `sfx.ts` | Sound effects calculated by our own code (no recordings, no licence), timed to the graphics |
+| `grade.ts`, `music.ts`, `assets.ts`, `render-reel.ts` | Colour, sound, logo and files, stills, final video |
 | `mock.ts` | Sample answers for `MOCK_AI=true` |
 
-**The AI plans, our code draws.** Claude gives word numbers, never times, prices or claims. The hook can only be the owner's offer, the owner's price, or the speaker's own words. The call to action comes from a fixed list. A weak take is cut only when Gemini is at least 80% sure and Claude agrees; `--keep-all` brings it back for free.
+**The AI plans, our code draws.** Claude gives word numbers, never times, prices or claims. The hook can only be the owner's offer, the owner's price, or the speaker's own words. The call to action comes from a fixed list. A sound or remark after the last word of the message is cut and printed. A weak take is cut only when Gemini is at least 80% sure and Claude agrees; `--keep-all` brings it back for free.
 
-**Face and product stay free.** While a product card is shown, the speaker moves into their own window. A card is refused at moments when the product is visible in the video. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. The hook and logo can touch hair at such moments.
+**Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
 
 **`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown exactly as typed.
 
 **Colour** (`edit.json`, `grade`): `on`, `exposure` (1 = unchanged), `contrast`, `warmth` (0 = unchanged), `saturation`. Measured from the skin, with small limits. Product photos are never changed.
+
+**Sound effects** (`edit.json`, `effects`): `on`, `volume` (1 = normal, 0 to 3).
 
 **Music** (`edit.json`, `music`): `on`, `file`, `startSeconds`, `underSpeech`, `endCard` (loudness; the voice is -16). A track is used only when a `.txt` licence note with the same name is next to it. Current track: "Verano Sensual", Kevin MacLeod, incompetech.com, CC BY 4.0. **The credit in the note must go in the Instagram caption.**
 
@@ -200,18 +212,32 @@ The exact form is in `/shared/plan.ts` (`Plan` and `Edit`). Example:
 
 ```json
 {
-  "hook": {"show": "offer", "fromWord": 1, "toWord": 1},
-  "removeWeakTakes": [2],
-  "productCards": [{"photo": 1, "fromWord": 17, "toWord": 24}],
-  "zooms": [{"fromWord": 25, "toWord": 27}],
-  "highlightWords": [12, 14, 15, 16],
-  "callToAction": "DM us to order"
+  "hook": {"show": "offer", "fromWord": 1, "toWord": 1, "kickerFrom": 14, "kickerTo": 15},
+  "removeWeakTakes": [1],
+  "showcases": [{"photo": 1, "fromWord": 44, "toWord": 50, "priceAtWord": 45, "offerAtWord": 47}],
+  "offerStrips": [{"fromWord": 69, "toWord": 76, "show": "both"}],
+  "heroWords": [{"fromWord": 54, "toWord": 57, "icon": "place"}],
+  "zooms": [{"fromWord": 14, "toWord": 15, "kind": "punch"}, {"fromWord": 26, "toWord": 34, "kind": "slow"}],
+  "highlightWords": [14, 15, 23],
+  "callToAction": "Visit our shop today"
 }
 ```
 
+| Part (`/worker/remotion/parts`) | Plan field | What it does |
+| --- | --- | --- |
+| `hook-title` | `hook` | Offer, price or quote in the first 2.3 s, with a small line of spoken words above it |
+| `product`, `deal`, `price-tag`, `offer-badge` | `showcases` | Product springs in with a soft shadow, then the swinging price tag, then the offer badge, each on its word. Must end 2.5 s before the end card |
+| `deal` | `offerStrips` | Price and offer below the face |
+| `hero-words` | `heroWords` | 2 to 5 spoken words, large, instead of the caption |
+| `speaker` | `zooms` | Quick punch-in or slow push; the chin never reaches the captions |
+| `captions` | `highlightWords` | Words pop up when said; a pill slides to the current word |
+| `logo`, `backdrop`, `end-card` | `callToAction` | Logo with a passing light, colour sweep, end card |
+
+Colours come from the logo (`theme.ts`). Movements are in `motion.ts`. Plans with the older `productCards` still work.
+
 ### Templates
 
-`new_arrival` (**built**: hook, photo cards with price and offer, end card, colours from the logo), `offer` (bold price badge, strong colour, quick zooms), `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and Noto Sans / Devanagari / Oriya fonts. Music is lowered under speech; an empty music folder means no music.
+`new_arrival` (**built**, see the parts above), `offer` (bold price badge, strong colour, quick zooms), `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and one font: Poppins for English and Hindi, Noto Sans Oriya for Odia. Music is lowered under speech; an empty music folder means no music.
 
 ## 7. Outside services
 
@@ -260,8 +286,9 @@ npm run cut -- "test-clips/my video.mp4" --preset gentle   # or tight
 npm run cut -- --help                                      # all options
 npm run sarvam-test -- "test-clips/my video.mp4"           # compare Sarvam settings (about Rs 1.50)
 npm run captions -- "test-clips/my video.mp4"              # cut and add captions
-npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 5-6 for a 25 s clip)
+npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 6-9 for a 30 s clip)
 npm run rerender -- shop1                                  # again after corrections, free
+npm run rerender -- shop1 --stills                         # only pictures of the key moments, about 15 s
 MOCK_AI=true npm run reel -- "test-clips/my video.mp4"     # try with sample answers, free
 npm test                                                   # automatic tests
 npm run typecheck
@@ -281,6 +308,9 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 | New Supabase key types | Supabase is retiring the old `anon` and `service_role` keys in early 2027 |
 | Analyse before cutting | One cut instead of two |
 | Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable. The cleanup command comes in Phase 4 |
+| Product cut-out by our own code | Free and private; works only on plain backgrounds, and refuses instead of showing a bad edge |
+| Poppins font | Drawn for Latin and Devanagari together, open licence (SIL OFL), looks more modern than Noto Sans |
+| Stills before the full render | Layout faults are found in 15 s instead of a minute |
 | Local face detection (YuNet) | Free, private, several looks per second |
 | Local voice detector (Silero) instead of `silencedetect` | Volume alone cannot tell a thump from a word. On the first real clip a fixed -30 dB level would have removed quiet speech |
 | Code inserts price and contact details | The AI can never change a number |
@@ -294,12 +324,16 @@ Planned: `npm run dev` starts web and worker; a second command starts only the w
 ## 11. Known issues and next steps
 
 - Git has no name/email set on this Mac, so commits will fail until it is set.
-- The first clip was heard as Odia with five English words and no Hindi. Real Hindi mixed into Odia has therefore **not been proven yet**; a clip with clear Hindi is needed.
+- Hindi with English is proven on the second clip. Hindi mixed into Odia has **not been proven yet**.
+- The first clip has almost no free room at the start, so the hook touches the beard there.
+- Word times and cues were measured, but how the sound effects feel has to be judged by ear.
+- The second clip shows one blue cloth, the photo a stack of 12 handkerchiefs. The program only warns about such differences.
+- The AI plan varies between runs. For the second clip, the product scene was shortened and the place card added by hand in `edit.json`.
 - Gemini 3.8 Flash was overloaded on 2026-12-22, so 3.6 Flash gave the real answers.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
-- The template has only been tested with one photo, one logo and an upright video. Sarvam is always asked with the Odia setting in `npm run reel`; Hindi-only shops need testing.
+- The template has only been tested with one photo at a time, one logo and upright videos.
 - If the speaker says another price than `brand.json`, the program only warns. The owner must decide.
-- Only one real clip has been tested. It is quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
+- Only two real clips have been tested. Both are quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases were tested with generated or altered videos, not real ones.
 - In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
 - Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
 - An upright 9:16 video has little spare picture, so a face near the edge moves towards the centre but does not reach it.
@@ -333,3 +367,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Phase 1 approved with changes: noise reduction added, "hmm" sounds removed. Phase 2 started: Sarvam connection, comparison command, transcript cache, Remotion captions in English, Hindi and Odia letters, sample mode. Real Sarvam test still to do | Owner feedback, Phase 2 | `worker/`, `shared/prices.ts`, `package.json`, `package-lock.json`, `PROJECT.md` |
 | 2026-12-22 | First real Sarvam test. Added `--script exact` (Sarvam `verbatim`). Captions are one line and break where the speaker paused | Owner wants every word as spoken in Odia letters; two-line captions covered the face | `worker/src/cli.ts`, `sarvam.ts`, `transcript.ts`, `pages.ts`, `worker/remotion/`, `worker/test/transcript.test.ts`, `PROJECT.md` |
 | 2026-12-22 | Caption language rule: every word in its own language and letters, doubtful words marked, `words.txt` for free corrections. Phase 3: Gemini analysis, Claude plan checked with Zod, New arrival template, `brand.json`, music, light colour correction, cost log, free re-render | Owner request, Phase 3 | `worker/`, `shared/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `CLAUDE.md`, `PROJECT.md` |
+| 2026-12-22 | Final end-to-end test with a Hindi clip. New look: reusable animated parts, product and logo cut-out, price tag, offer badge, large words, punch and slow zooms, sliding caption pill, end card, own sound effects, Poppins. New plan form (old plans still work), `--language`, `--photo`, `--stills`, `--words-only`. Graphics placed by the real chin position. Remarks after the message are cut | Owner found the last style too basic | `worker/`, `shared/plan.ts`, `package-lock.json`, `PROJECT.md` |

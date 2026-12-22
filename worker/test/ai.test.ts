@@ -41,7 +41,7 @@ test("Gemini: a wrong key or wrong form stops at once and hides the key", async 
   answers = [[200, gemini({ a: "x" })]]; await assert.rejects(ask, /wrong form/);
 });
 
-const good: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1 }, removeWeakTakes: [], productCards: [], zooms: [], highlightWords: [1], callToAction: "DM us to order", reason: "ok" };
+const good: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [], showcases: [], offerStrips: [], heroWords: [], zooms: [], highlightWords: [1], callToAction: "DM us to order", reason: "ok" };
 const claude = (v: unknown, stop = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "x", stop_reason: stop,
   content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }], usage: { input_tokens: 100, output_tokens: 50 } });
 const input = { words: [{ text: "a", start: 0, end: 1 }], seconds: 1, brand: Brand.parse({}), photos: 0,

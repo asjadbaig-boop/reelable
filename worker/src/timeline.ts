@@ -1,72 +1,127 @@
 // Turns the plan (word numbers) into times, and refuses plans that break the rules.
 import type { Brand, Plan } from "../../shared/plan.ts";
-import { HOOK_SECONDS } from "./layout.ts";
+import { HOOK_SECONDS, type Zoom } from "./layout.ts";
 import type { Range } from "./ranges.ts";
 import type { Word } from "./transcript.ts";
 
 export type Timeline = {
-  hook: { text: string; end: number } | null;
-  cards: { photo: number; start: number; end: number }[];
-  zooms: Range[];
+  hook: { kind: "offer" | "price" | "quote"; text: string; kicker: string; end: number } | null;
+  showcases: { photo: number; start: number; end: number; price: number; offer: number }[];
+  strips: { start: number; end: number; show: "price" | "offer" | "both" }[];
+  heroes: { start: number; end: number; icon: "place" | "star" | "none"; words: Word[]; from: number; to: number }[];
+  zooms: Zoom[];
 };
 export type Scene = { words: Word[]; photos: number; brand: Brand; seconds: number; productVisible: Range[]; joins: number[] };
+type Span = { fromWord: number; toWord: number };
 
 export function makeTimeline(plan: Plan, s: Scene): { timeline: Timeline; problems: string[] } {
   const problems: string[] = [], n = s.words.length;
-  const good = (what: string, r: { fromWord: number; toWord: number }) => {
+  const good = (what: string, r: Span) => {
     if (r.fromWord >= 1 && r.toWord <= n && r.fromWord <= r.toWord) return true;
     problems.push(`${what}: words ${r.fromWord}-${r.toWord} do not exist or are in the wrong order (there are ${n}).`);
     return false;
   };
-  let text = "";
-  if (plan.hook.show === "quote") {
-    if (good("hook", plan.hook)) {
-      if (plan.hook.toWord - plan.hook.fromWord > 5) problems.push("hook: a quote can have at most 6 words.");
-      text = s.words.slice(plan.hook.fromWord - 1, plan.hook.toWord).map((w) => w.text).filter(Boolean).join(" ");
-    }
-  } else text = s.brand[plan.hook.show];
-  // An empty field is simply hidden, also after the owner clears it later.
-  const hook = text ? { text, end: Math.min(HOOK_SECONDS, s.seconds) } : null;
+  const said = (from: number, to: number) => s.words.slice(from - 1, to).map((w) => w.text).filter(Boolean).join(" ");
+  const fmt = (v: number) => v.toFixed(1);
 
-  const cards: Timeline["cards"] = [];
-  for (const [i, c] of plan.productCards.entries()) {
-    const name = `product card ${i + 1}`;
+  let text = "", kicker = "";
+  const h = plan.hook;
+  if (h.show === "quote") {
+    if (good("hook", h)) {
+      if (h.toWord - h.fromWord > 5) problems.push("hook: a quote can have at most 6 words.");
+      text = said(h.fromWord, h.toWord);
+    }
+  } else text = s.brand[h.show];
+  if (h.kickerFrom > 0 && good("hook kicker", { fromWord: h.kickerFrom, toWord: h.kickerTo })) {
+    if (h.kickerTo - h.kickerFrom > 3) problems.push("hook kicker: at most 4 words.");
+    if (s.words[h.kickerFrom - 1].start < HOOK_SECONDS) problems.push("hook kicker: these words are in the caption at the same time, choose words said later.");
+    kicker = said(h.kickerFrom, h.kickerTo);
+  }
+  // An empty field is simply hidden, also after the owner clears it later.
+  const hook = text ? { kind: h.show, text, kicker, end: Math.min(HOOK_SECONDS, s.seconds) } : null;
+  const free = hook ? hook.end + 0.1 : 0;
+
+  /** Everything that needs its own place on the screen. Two may never be there together. */
+  const used: { name: string; start: number; end: number }[] = [];
+  const place = (name: string, start: number, end: number, gap: number, coversProduct: boolean) => {
+    const seen = coversProduct && s.productVisible.find((v) => Math.min(end, v.end) - Math.max(start, v.start) > 0.25);
+    if (seen) problems.push(`${name}: the product is visible in the video itself at ${fmt(seen.start)}-${fmt(seen.end)} s, so ${fmt(start)}-${fmt(end)} s is not free.`);
+    const other = used.find((u) => start < u.end + gap && u.start < end + gap);
+    if (other) problems.push(`${name} (${fmt(start)}-${fmt(end)} s) is too close to ${other.name} (${fmt(other.start)}-${fmt(other.end)} s).`);
+    used.push({ name, start, end });
+  };
+
+  const showcases: Timeline["showcases"] = [];
+  for (const [i, c] of plan.showcases.entries()) {
+    const name = `showcase ${i + 1}`;
     if (c.photo > s.photos) { problems.push(`${name}: photo ${c.photo} does not exist (there are ${s.photos}).`); continue; }
     if (!good(name, c)) continue;
-    const start = Math.max(s.words[c.fromWord - 1].start - 0.1, hook ? hook.end + 0.1 : 0);
-    const end = Math.min(s.seconds, Math.max(s.words[c.toWord - 1].end + 0.25, start + 2));
-    if (end - start < 1.7) problems.push(`${name}: too close to the end of the hook or of the video, choose other words.`);
-    if (end - start > 5) problems.push(`${name}: ${(end - start).toFixed(1)} s is too long, the limit is 5 s.`);
-    const seen = s.productVisible.find((v) => start < v.end && v.start < end);
-    if (seen) problems.push(`${name}: the product is visible in the video itself at ${seen.start.toFixed(1)}-${seen.end.toFixed(1)} s, so the card (${start.toFixed(1)}-${end.toFixed(1)} s) must not be there.`);
-    const last = cards.at(-1);
-    if (last && start < last.end + 0.8) problems.push(`${name}: starts less than 0.8 s after the card before it.`);
-    cards.push({ photo: c.photo, start, end });
+    const start = Math.max(s.words[c.fromWord - 1].start - 0.15, free);
+    const end = Math.min(s.seconds, Math.max(s.words[c.toWord - 1].end + 0.25, start + 2.4));
+    if (end - start < 2.2) problems.push(`${name}: too close to the end of the hook or of the video, choose other words.`);
+    // The end card shows the same things, so there has to be some video in between.
+    if (s.seconds >= 12 && end > s.seconds - 2.5) problems.push(`${name}: ends at ${fmt(end)} s, it must end before ${fmt(s.seconds - 2.5)} s because the end card follows.`);
+    if (end - start > 7) problems.push(`${name}: ${fmt(end - start)} s is too long, the limit is 7 s.`);
+    // Price and offer come in on their word, but never before the product has landed, and stay readable.
+    const at = (word: number, soonest: number) => Math.min(end - 1.2, Math.max(s.words[Math.min(n, Math.max(1, word)) - 1].start, soonest));
+    const price = at(c.priceAtWord, start + 0.7), offer = Math.max(at(c.offerAtWord, start + 1.05), Math.min(end - 1, price + 0.3));
+    place(name, start, end, 0.6, true);
+    showcases.push({ photo: c.photo, start, end, price, offer });
   }
-  if (s.photos > 0 && plan.productCards.length === 0) problems.push("At least one product card is needed.");
-  if (plan.productCards.length > 3) problems.push("At most 3 product cards.");
+  const strips: Timeline["strips"] = [];
+  for (const [i, c] of plan.offerStrips.entries()) {
+    const name = `offer strip ${i + 1}`;
+    if (!good(name, c)) continue;
+    const start = Math.max(s.words[c.fromWord - 1].start - 0.05, free), end = Math.min(s.seconds, Math.max(s.words[c.toWord - 1].end + 0.2, start + 1.8));
+    if (end - start < 1.6 || end - start > 5) problems.push(`${name}: must last 1.8 to 5 s, not ${fmt(end - start)} s.`);
+    place(name, start, end, 0.4, true);
+    strips.push({ start, end, show: c.show });
+  }
+  const heroes: Timeline["heroes"] = [];
+  for (const [i, c] of plan.heroWords.entries()) {
+    const name = `hero words ${i + 1}`;
+    if (!good(name, c)) continue;
+    if (c.toWord - c.fromWord > 4) problems.push(`${name}: at most 5 words.`);
+    // Stays a little longer than the words, so it can be read. The next caption runs below it.
+    const start = s.words[c.fromWord - 1].start - 0.05, end = Math.min(s.seconds, s.words[c.toWord - 1].end + 0.6);
+    if (start < free) problems.push(`${name}: is during the hook.`);
+    if (end - start < 0.7) problems.push(`${name}: only ${fmt(end - start)} s, too short to read large.`);
+    place(name, start, end, 0, false);
+    heroes.push({ start, end, icon: c.icon, words: s.words.slice(c.fromWord - 1, c.toWord), from: c.fromWord, to: c.toWord });
+  }
+  if (s.photos > 0 && plan.showcases.length === 0) problems.push("At least one showcase is needed.");
+  if (plan.showcases.length > 3) problems.push("At most 3 showcases.");
+  if (plan.offerStrips.length > 2) problems.push("At most 2 offer strips.");
+  if (plan.heroWords.length > 4) problems.push("At most 4 hero words.");
 
-  // A zoom fills the whole piece between two joins, so it ends unseen at a cut.
-  const edges = [0, ...s.joins, s.seconds];
-  const zooms: Range[] = [];
+  const zooms: Zoom[] = [];
   for (const [i, z] of plan.zooms.entries()) {
     if (!good(`zoom ${i + 1}`, z)) continue;
-    const at = s.words[z.fromWord - 1].start, k = edges.findLastIndex((e) => e <= at + 0.02);
-    const r = { start: edges[k], end: edges[k + 1] ?? s.seconds };
-    if (r.end - r.start >= 0.8 && !zooms.some((q) => q.start === r.start)) zooms.push(r);
+    const start = s.words[z.fromWord - 1].start - 0.04;
+    let end = Math.max(s.words[z.toWord - 1].end + 0.1, start + 0.7);
+    // End at a cut when one is near: there the change is not seen.
+    const join = [...s.joins, s.seconds].find((j) => j > start + 0.5 && j <= end + 0.8), hard = join !== undefined;
+    if (hard) end = join;
+    end = Math.min(end, s.seconds);
+    if (showcases.some((c) => start < c.end && c.start < end) || zooms.some((q) => start < q.end + 0.4 && q.start < end + 0.4)) continue;
+    zooms.push({ start, end, kind: z.kind, hard });
   }
-  for (const h of plan.highlightWords) if (h > n) problems.push(`highlightWords: word ${h} does not exist.`);
-  return { timeline: { hook, cards, zooms }, problems };
+  for (const w of plan.highlightWords) if (w > n) problems.push(`highlightWords: word ${w} does not exist.`);
+  return { timeline: { hook, showcases, strips, heroes, zooms: zooms.sort((a, b) => a.start - b.start) }, problems };
 }
 
 /** After cutting, words get new numbers. `order[i]` is the old number of new word i + 1. */
 export function renumber(plan: Plan, order: number[]): Plan {
-  const range = <T extends { fromWord: number; toWord: number }>(r: T): T | null => {
+  const range = <T extends Span>(r: T): T | null => {
     const left = order.flatMap((old, i) => old >= r.fromWord && old <= r.toWord ? [i + 1] : []);
     return left.length ? { ...r, fromWord: left[0], toWord: left[left.length - 1] } : null;
   };
-  const some = <T extends { fromWord: number; toWord: number }>(a: T[]) => a.map(range).filter((x) => x !== null);
-  return { ...plan, hook: range(plan.hook) ?? { ...plan.hook, fromWord: 1, toWord: 1 },
-    productCards: some(plan.productCards), zooms: some(plan.zooms),
+  /** The word itself, or the next one that is still there. */
+  const one = (w: number) => { const i = order.findIndex((o) => o >= w); return i < 0 ? order.length : i + 1; };
+  const some = <T extends Span>(a: T[]) => a.map(range).filter((x) => x !== null);
+  const k = plan.hook.kickerFrom > 0 ? range({ fromWord: plan.hook.kickerFrom, toWord: plan.hook.kickerTo }) : null;
+  return { ...plan, hook: { ...(range(plan.hook) ?? { ...plan.hook, fromWord: 1, toWord: 1 }), kickerFrom: k?.fromWord ?? 0, kickerTo: k?.toWord ?? 0 },
+    showcases: some(plan.showcases).map((c) => ({ ...c, priceAtWord: one(c.priceAtWord), offerAtWord: one(c.offerAtWord) })),
+    offerStrips: some(plan.offerStrips), heroWords: some(plan.heroWords), zooms: some(plan.zooms),
     highlightWords: plan.highlightWords.flatMap((h) => { const i = order.indexOf(h); return i < 0 ? [] : [i + 1]; }) };
 }

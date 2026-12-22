@@ -22,19 +22,35 @@ export const Analysis = z.object({
 });
 export type Analysis = z.infer<typeof Analysis>;
 
-export const CALLS = ["DM us to order", "Message us to order", "Comment to order"] as const;
+export const CALLS = ["DM us to order", "Message us to order", "Comment to order", "Visit our shop today"] as const;
 
-/** Claude: how to edit. It chooses places; it never writes prices, offers or claims. */
+/** Claude: how to edit. It picks building blocks and places; it never writes prices, offers or claims. */
 export const Plan = z.object({
-  hook: z.object({ show: z.enum(["offer", "price", "quote"]), ...words }),
+  hook: z.object({ show: z.enum(["offer", "price", "quote"]), ...words,
+    /** A small line above the hook, in the speaker's own words. 0 and 0 = none. */
+    kickerFrom: z.int().min(0), kickerTo: z.int().min(0) }),
   removeWeakTakes: z.array(z.int().min(1)),
-  productCards: z.array(z.object({ photo: z.int().min(1), ...words })),
-  zooms: z.array(z.object(words)),
+  /** Big product scene: product, price tag, offer badge, and the speaker in their own window. */
+  showcases: z.array(z.object({ photo: z.int().min(1), ...words, priceAtWord: wordNo, offerAtWord: wordNo })),
+  /** Price tag and offer badge below the speaker's face. */
+  offerStrips: z.array(z.object({ ...words, show: z.enum(["price", "offer", "both"]) })),
+  /** A few spoken words shown large in place of the caption. */
+  heroWords: z.array(z.object({ ...words, icon: z.enum(["place", "star", "none"]) })),
+  zooms: z.array(z.object({ ...words, kind: z.enum(["punch", "slow"]) })),
   highlightWords: z.array(wordNo),
   callToAction: z.enum(CALLS),
   reason: z.string(),
 });
 export type Plan = z.infer<typeof Plan>;
+
+/** Plans saved before 2026-12-22 evening had simple product cards. They can still be drawn. */
+export function upgradePlan(p: any): unknown {
+  if (!p?.productCards) return p;
+  const { productCards, zooms, hook, ...rest } = p;
+  return { ...rest, hook: { kickerFrom: 0, kickerTo: 0, ...hook }, offerStrips: [], heroWords: [],
+    zooms: zooms.map((z: object) => ({ kind: "slow", ...z })),
+    showcases: productCards.map((c: any) => ({ ...c, priceAtWord: c.fromWord, offerAtWord: c.fromWord })) };
+}
 
 export const Grade = z.object({
   on: z.boolean(),
@@ -57,5 +73,6 @@ export const Edit = z.object({
     /** Loudness. The voice is at -16; lower numbers are quieter. */
     underSpeech: z.number().min(-50).max(-20), endCard: z.number().min(-40).max(-14),
   }),
+  effects: z.object({ on: z.boolean(), volume: z.number().min(0).max(3) }).default({ on: true, volume: 1 }),
 });
 export type Edit = z.infer<typeof Edit>;

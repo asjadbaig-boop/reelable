@@ -23,13 +23,20 @@ export async function readBrand(dir: string): Promise<Brand> {
   return r.data;
 }
 
-export async function readAssets(dir: string): Promise<Assets> {
+/** `chosen`: use only these product photos, by file name. Without it, all are used. */
+export async function readAssets(dir: string, chosen: string[] = []): Promise<Assets> {
   const tracks = await files(path.join(dir, "music"), /\.(mp3|m4a|wav)$/i);
   // A track without a note about its licence is never used.
   const licensed = tracks.filter((t) => existsSync(t.replace(/\.\w+$/, ".txt")));
   for (const t of tracks) if (!licensed.includes(t)) console.log(`Music "${path.basename(t)}" has no licence note (.txt), so it is not used.`);
+  let photos = await files(path.join(dir, "products"), PICTURE);
+  if (chosen.length) photos = chosen.map((name) => {
+    const found = photos.filter((p) => path.basename(p) === name || path.parse(p).name === name);
+    if (found.length !== 1) throw new Error(`Product photo "${name}" was not found in ${path.join(dir, "products")}.`);
+    return found[0];
+  });
   return { brand: await readBrand(dir), logo: (await files(path.join(dir, "logo"), PICTURE))[0] ?? null,
-    photos: (await files(path.join(dir, "products"), PICTURE)).slice(0, 6), music: licensed[0] ?? null };
+    photos: photos.slice(0, 6), music: licensed[0] ?? null };
 }
 
 /** Cut empty space around a logo and find its background colour. The logo itself is not changed. */
