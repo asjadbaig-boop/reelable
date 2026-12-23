@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status on 2026-12-23: Phases 0 to 4 are built, and the web app is online (Phase 5).** Reels are made from the phone on the live site, in the browser on this Mac, or from the command line. The videos are always made on this Mac. The captions are in English only. Still open in Phase 5: the phone test in section 8, with one real reel. Phase 6 starts only after the owner says that this test passed.
+**Status on 2026-12-23: Phases 0 to 5 are finished. Phase 6 (more templates and polish) is being built.** Reels are made from the phone on the live site, in the browser on this Mac, or from the command line. The videos are always made on this Mac. The captions are in English only. The owner's phone test passed on 2026-12-23, with one real reel.
 
 ## Start here
 
@@ -393,6 +393,7 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 | Second clip (Hindi) | 33 s | Rs 0.63 | Rs 3.92 | Rs 3.88 (two tries) | **Rs 8.42** |
 | Second clip again, made in the web app | 33 s | Rs 0.63 | Rs 4.05 | Rs 4.03 (two tries) | **Rs 8.70** |
 | First clip from the phone (English and Hindi), with English captions. Google was busy, so nobody watched the video | 22 s | Rs 0.39 | - | Rs 3.59 | **Rs 3.97** |
+| First real reel through the live site (Hindi and English). Google was busy, so nobody watched the video | 33 s | Rs 0.64 | - | Rs 5.21 (captions 1.65, two tries for the plan) | **Rs 5.85** |
 
 - The first three reels are from before the captions were in English only. Gemini had two questions then, now it has one (about Rs 1.40), and Claude writes the captions (about Rs 1.50 for 20 to 25 seconds).
 - Expect about Rs 5 to 8 for a 30 second clip. A re-render costs nothing.
@@ -508,18 +509,20 @@ Do not write the live address into this file, because the repository is public.
 
 ### Phone test
 
+**Passed on 2026-12-23** (told by the owner). The list stays here for later versions.
+
 With Wi-Fi off, so it runs over mobile data. The first round is free with `MOCK_AI=true npm run worker`; its captions are only sample text. A finished reel is about 40 MB, and Before and After are loaded only when they are played.
 
-- [ ] The live address opens the login page. A wrong password gives a plain message. The right one shows the reels
-- [ ] "Editor online" at the top. After Ctrl+C on the Mac it says "Editor offline"
-- [ ] New reel with a video from the camera and a photo. The upload shows its progress, and goes on after looking at another page of the app
-- [ ] Switch to another app for a moment during the upload and come back: it goes on or can be tried again
-- [ ] "Make my reel", close the page, open it again: the progress is still there
-- [ ] Before and After play with sound
-- [ ] Share sends the video to WhatsApp or Instagram. Download saves it
-- [ ] Correct a word and the price: ready in about 35 seconds, and the AI cost stays the same
-- [ ] One real reel with `npm run worker`: English captions that say what was said, right price and offer
-- [ ] Log out, then open the address of the reel: the login page comes
+- [x] The live address opens the login page. A wrong password gives a plain message. The right one shows the reels
+- [x] "Editor online" at the top. After Ctrl+C on the Mac it says "Editor offline"
+- [x] New reel with a video from the camera and a photo. The upload shows its progress, and goes on after looking at another page of the app
+- [x] Switch to another app for a moment during the upload and come back: it goes on or can be tried again
+- [x] "Make my reel", close the page, open it again: the progress is still there
+- [x] Before and After play with sound
+- [x] Share sends the video to WhatsApp or Instagram. Download saves it
+- [x] Correct a word and the price: ready in about 35 seconds, and the AI cost stays the same
+- [x] One real reel with `npm run worker`: English captions that say what was said, right price and offer
+- [x] Log out, then open the address of the reel: the login page comes
 
 ### From zero on a Mac
 
@@ -539,7 +542,7 @@ Checklist by phase:
 - [x] Phase 4: Supabase project, R2 bucket, all values in `.env.local`
 - [x] Phase 4: the four settings by hand above (`npm run check` was all ok on 2026-12-23)
 - [x] Phase 5: the steps in "Put the web app online" (done on 2026-12-23, `npm run check` all ok)
-- [ ] Phase 5: the phone test, with one real reel
+- [x] Phase 5: the phone test, with one real reel (passed on 2026-12-23)
 
 ## 9. Run, test, deploy
 
@@ -618,7 +621,6 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 **To decide or check by the owner**
 
-- **The phone test** in section 8, with one real reel.
 - **Vercel Pro** before the app is used for clients, see section 8.
 - The Supabase project is in Ireland. From India, a page therefore opens a little slower than with a project in Mumbai (about 0.2 seconds, estimated). A project cannot move, so changing this means a new project in Mumbai and `bom1` in `web/vercel.json`. If wanted, best before real client data is in it.
 - Watch `/out/phase4-test/reel.mp4`, the first reel made in the browser with the real AI services. The word "Lane" is marked as doubtful there.
@@ -633,7 +635,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 **Known problems**
 
-- The live site, the real Supabase project and the queue are proven by the first free test reel, sent from the owner's phone on 2026-12-23 and ready after 98 seconds. No reel with the real AI services has gone through the live site yet.
+- The live site, the real Supabase project and the queue are proven by two reels from the owner's phone on 2026-12-23: a free test reel, ready after 98 seconds, and the first one with the real AI services, ready after 6.3 minutes. 3 of these minutes were waiting for Google, which was busy.
 - **English captions:** when a phrase is translated, only its start and end are exact. The word that is lit up inside it follows the speech only roughly.
 - **Claude does not hear the sound.** When Sarvam hears a wrong word both times, the caption is wrong too, and it may not be marked. Names are the most likely case (in the first real test the app's own name was heard wrong, and it was marked). Always read the captions once before posting.
 - The English captions were checked with real speech in English, Hindi and Odia, with one short clip each (2026-12-23).
@@ -663,8 +665,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 5, the rest:** the phone test over mobile data (section 8), with one real reel. The worker stays on the Mac, because video work must never run on Vercel.
-2. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. Idea for speed: let Gemini watch the video while Claude writes the captions, instead of one after the other (about 8 s less).
+1. **Phase 6 (now):** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. Idea for speed: let Gemini watch the video while Claude writes the captions, instead of one after the other (about 8 s less).
 
 ### Phases
 
@@ -675,7 +676,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | 2 (built) | Sarvam transcript and Remotion captions | Captions are correct. English only since 2026-12-23 |
 | 3 (built, owner to approve the reel) | Gemini, Claude plan, photos, logo, music, one template | The reel is postable |
 | 4 (built) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
-| 5 (online, phone test open) | Vercel and phone testing on mobile data | Works from the phone away from home |
+| 5 (finished) | Vercel and phone testing on mobile data | Works from the phone away from home. Passed on 2026-12-23 |
 | 6 | Other two templates, polish | Ready to show a client |
 
 ### Later (not in the MVP)
@@ -697,3 +698,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | **Phase 4: the web app on this Mac.** Pages for login, reels, new reel, one reel, and businesses. Database with Row Level Security and a job queue. Private files in R2 with links that run out, uploads in parts. A worker that takes each job once, takes over stuck ones and deletes old files. iPhone HDR video and HEIC photos. Corrections draw only the changed seconds. Costs per reel, daily limit. New commands `dev`, `worker` and `check`, new settings `DAILY_REEL_LIMIT` and `APP_URL`. Errors in plain words in the whole pipeline. Tests also cover the database, uploads and stopping a job | Owner request, Phase 4 | `web/`, `supabase/`, `scripts/`, `shared/`, `worker/src/worker.ts`, `job.ts`, `pieces.ts`, `plain.ts`, `web-files.ts`, smaller changes in most files of `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |
 | 2026-12-23 | **Phase 5, code side: ready for Vercel.** Settings for Vercel in the repository (Next.js, only the packages of the web app, Dublin, Node 24). The build stops when one of the six values is missing or a key of the worker is there. `npm run worker` keeps the Mac awake and warns about a second worker. `npm run check` also tests the live site and prints the finished CORS text. One list of settings instead of four. Fixed: with `npm run worker`, Ctrl+C arrived twice and ended the worker too early, and closing the window did the same. The app then said "online" for up to 45 seconds, and a reel in progress could be given back only after 2 minutes. Steps for going online and the phone test written down | Owner request, Phase 5 | `web/vercel.json`, `web/package.json`, `web/next.config.ts`, `shared/settings.ts`, `shared/storage.ts`, `shared/test/`, `scripts/`, `worker/src/worker.ts`, `job.ts`, `reel.ts`, `package.json`, `package-lock.json`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Captions in English only.** Sarvam gives the spoken words of any language with their times and a second hearing in English, Claude writes the English phrase by phrase, and our code puts it on the right times. Gone: the choice of a language (web app, businesses, command line), Gemini's question about the language of each word, and the commands `captions` and `sarvam-test`. Doubts are shown once for each phrase, with what was heard. Caption lines are more even, never run from one phrase into the next, do not end in a small word, and do not flash up when someone speaks fast. Only whole phrases can be cut out as a weak take. **When Google's Gemini stays busy, the web app finishes the reel without its look at the video** and says so in a note. Sample captions now say that they are samples, and so does the page of a test reel. The database is unchanged. Also written down: the steps for going online are done, and the first free test reel went through the live site | The owner's decision for version 1. In the first phone test the captions were in Odia and Hindi and did not match the speech (they were the sample words of the free test), and mixed letters are cluttered and hard to check. Gemini was first planned for the English, but refused three times in one afternoon | `worker/src/captions.ts` (new content), `claude.ts` (new), `sarvam.ts`, `listen.ts`, `gemini.ts`, `analyse.ts`, `planner.ts`, `mock.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cli.ts`, `language.ts` and `sarvam-test.ts` (deleted), `worker/remotion/index.tsx`, `worker/test/`, `shared/pages.ts`, `shared/reels.ts`, `web/app/`, `web/lib/`, `package.json`, `.env.example`, `CLAUDE.md`, `PROJECT.md` |
+| 2026-12-23 | **Phase 5 finished.** The owner's phone test passed, with one real reel over mobile data. No program code changed | The owner confirmed it | `PROJECT.md` |
