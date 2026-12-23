@@ -116,6 +116,9 @@ async function runChild(order: Order, id: string, signal: AbortSignal, on: { ste
   } finally { closeSync(log); await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
 }
 
+/** The reel that is being made needs the internet right now. What can wait lets it go first. */
+let needsInternet = () => false;
+
 async function make(reel: Reel, stop: AbortController) {
   const id = reel.id.slice(0, 8), say = (text: string) => console.log(`[${id}] ${text}`), full = reel.job === "full", began = Date.now(), claim = reel.claim!;
   const dir = path.join(root, "out/web", reel.id), file = (name: string) => path.join(dir, name), folder = `${reel.owner_id}/reels/${reel.id}/`;
@@ -155,6 +158,8 @@ async function make(reel: Reel, stop: AbortController) {
   /** Each file is sent as soon as it is finished, while the rest is still being made. */
   const sending = new Map<string, Promise<void>>();
   let sent = 0, all = 0;
+  // Cutting and drawing happen on this computer alone.
+  needsInternet = () => !over && (sent < all || (step !== "cutting" && step !== "drawing"));
   const send = (name: string) => {
     const begun = sending.get(name);
     if (begun) return begun;
@@ -197,16 +202,24 @@ async function make(reel: Reel, stop: AbortController) {
   // The owner already has the reel, so nothing here may turn it into a failure.
   try {
     for (const old of [reel.reel_key, watchKey(reel.reel_key), reel.thumb_key]) if (old) await storage.remove(old);
-    if (!full) return;
-    // Only needed when the folder on this computer gets lost.
-    await keepCut(reel);
-  } catch (e) { say(`The reel is fine, but its cut video could not be stored online: ${e instanceof Error ? e.message : e}`); }
+  } catch (e) { say(`The reel is fine, but its old version could not be deleted: ${e instanceof Error ? e.message : e}`); }
+  if (full) keepCut(reel);
 }
 
-async function keepCut(r: Pick<Reel, "id" | "owner_id">) {
-  const to = `${r.owner_id}/reels/${r.id}/cut.mp4`;
-  await storage.put(to, await openAsBlob(path.join(root, "out/web", r.id, "cut.mp4")), "video/mp4");
-  await ask("save the cut", () => db.from("reels").update({ cut_key: to }).eq("id", r.id).select("id"));
+/**
+ * Stores the cut video online as well. It is large, and only needed when the folder on this computer gets lost.
+ * So nobody waits for it: it travels beside the next reels, one after the other. What did not arrive is sent again by tidy().
+ */
+let keeping = Promise.resolve();
+function keepCut({ id, owner_id }: Pick<Reel, "id" | "owner_id">) {
+  const to = `${owner_id}/reels/${id}/cut.mp4`, file = path.join(root, "out/web", id, "cut.mp4");
+  keeping = keeping.then(async () => {
+    const wanted = await ask("look for a cut video", () => db.from("reels").select("id").eq("id", id).is("cut_key", null).is("files_deleted_at", null));
+    if (!wanted.length || !existsSync(file)) return;
+    await storage.put(to, await openAsBlob(file), "video/mp4", undefined, async () => { while (needsInternet()) await wait(500); });
+    // Deleted by its owner in the meantime? Then this file has to go too.
+    if (!(await ask("save the cut", () => db.from("reels").update({ cut_key: to }).eq("id", id).select("id"))).length) await storage.remove(to);
+  }).catch((e) => console.log(`[${id.slice(0, 8)}] The reel is fine, but its cut video could not be stored online yet, next try within an hour: ${e instanceof Error ? e.message : e}`));
 }
 
 /** What an editor that crashed could not clean up by itself. The number in the name says which one it was. */
@@ -241,13 +254,15 @@ async function tidy() {
     for (const k of await storage.list(folder(r))) await storage.remove(k);
     await ask("clean up", () => db.from("reels").delete().eq("id", r.id).eq("status", "uploading").select("id"));
   });
+  // Cut videos that did not get online, for example because the editor was stopped in the middle.
+  for (const r of await ask("cut videos that are only here", () => db.from("reels").select("id, owner_id").not("state", "is", null).is("cut_key", null).is("files_deleted_at", null).limit(100))) if (existsSync(path.join(local(r.id), "cut.mp4"))) keepCut(r);
   // Working files on this computer. They come back from the bucket when they are needed again.
   for (const id of existsSync(path.join(root, "out/web")) ? await readdir(path.join(root, "out/web")) : []) {
     const used = await stat(path.join(local(id), "log.txt")).catch(() => null);
     if (!used || Date.now() - used.mtimeMs < LOCAL_DAYS * DAY) continue;
-    const [r] = await ask("look for a reel", () => db.from("reels").select("id, owner_id, status, cut_key, state").eq("id", id)) as Reel[];
-    if (r && !ended.includes(r.status)) continue;
-    if (r?.state && !r.cut_key && existsSync(path.join(local(id), "cut.mp4"))) await keepCut(r);
+    const [r] = await ask("look for a reel", () => db.from("reels").select("status, cut_key, state, files_deleted_at").eq("id", id)) as Reel[];
+    // Never before its cut video is online, because then it could not be corrected any more.
+    if (r && (!ended.includes(r.status) || (r.state && !r.cut_key && !r.files_deleted_at && existsSync(path.join(local(id), "cut.mp4"))))) continue;
     await rm(local(id), { recursive: true, force: true });
   }
 }

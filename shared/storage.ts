@@ -88,19 +88,21 @@ export function openStorage(env: Record<string, string | undefined> = process.en
     },
     async cancelParts(key: string, uploadId: string) { await ask("stop an upload", key, { method: "DELETE", query: { uploadId }, missing: true }); },
 
-    /** Upload from the worker. Large files go in parts, three at a time. */
-    async put(key: string, file: Blob, type: string, progress: (bytes: number) => void = () => {}) {
+    /** Upload from the worker. Large files go in parts, three at a time. With `turn` it is not urgent: one part at a time, and each one waits for its turn. */
+    async put(key: string, file: Blob, type: string, progress: (bytes: number) => void = () => {}, turn?: () => Promise<unknown>) {
+      await turn?.();
       if (file.size <= PART_BYTES) { await ask("upload a file", key, { method: "PUT", body: file, headers: { "Content-Type": type } }); progress(file.size); return; }
       const uploadId = await storage.startParts(key, type), all = Array.from({ length: partsOf(file.size) }, (_, i) => i + 1), done: StoredPart[] = [];
       const lane = async () => {
         for (let n = all.shift(); n; n = all.shift()) {
+          await turn?.();
           const part = file.slice((n - 1) * PART_BYTES, n * PART_BYTES);
           const r = await ask("upload a part", key, { method: "PUT", query: { partNumber: String(n), uploadId }, body: part });
           done.push({ n, etag: r.headers.get("etag")!, bytes: part.size }); progress(part.size);
         }
       };
       try {
-        await Promise.all([lane(), lane(), lane()]);
+        await Promise.all(turn ? [lane()] : [lane(), lane(), lane()]);
         await storage.finishParts(key, uploadId, done.sort((a, b) => a.n - b.n));
       } catch (e) { await storage.cancelParts(key, uploadId).catch(() => {}); throw e; }
     },

@@ -243,6 +243,8 @@ The worker uses the same steps. Files in `/worker/src`:
 
 Each finished file is sent to R2 at once, while the next one is still being made. The page plays the light version (about 9 MB for 33 seconds). **Share and Download always give the full reel** (about 40 to 60 MB). Reels from before this have no light version, there the full one is played.
 
+The cut video goes to R2 too, so that a reel can still be corrected when its folder on the Mac is gone. It is the largest file (60 to 100 MB for 33 seconds), so nobody waits for it: it travels in the background and lets a reel that needs the connection go first. When the worker is stopped in the middle, it is sent after the next start.
+
 What is kept, and for how long:
 
 | Files | Deleted after |
@@ -484,6 +486,18 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 | Cutting, faces, colours | 5 | It started during the captions |
 | Drawing captions and graphics | 54 | The Mac, about 1000 pictures |
 | Saving | 16 | Light version, then the rest of the upload to R2 |
+
+**The internet connection of the Mac makes the largest difference**, because the finished reel has to go online. The same clip at other times of 2026-12-23:
+
+| Upload speed of the Mac | Getting the files | Saving | Ready after |
+| --- | --- | --- | --- |
+| Good | 15 s | 16 s | **125 s** |
+| Slow, about 1 MB a second | 21 s | 53 s | **160 s** |
+| Very slow, about 0.3 MB a second | 20 s | 140 s | **247 s** |
+
+The upload from the phone comes before that and depends on the phone's connection (60 MB took 60 to 107 s that evening).
+
+**Making a reel again right after it is ready starts at once** (after 0.2 s). Before, it first waited for the upload of the cut video, 112 s on the slow connection.
 
 What made it faster in Phase 6: the cut starts while the AI services are still working, and every finished file is sent at once (together about 20 s). The rest is mostly drawing, and that would only be faster on a faster computer. The page shows how long it still takes. The usual times are in `STEPS` in `/shared/reels.ts`.
 
@@ -791,3 +805,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | **Phase 6, part 1: a busy AI no longer holds up a reel.** When Google's Gemini does not start to answer within 25 seconds, Claude looks at still pictures from the video. Without Claude's captions the words of Sarvam are used and marked, without a plan a standard edit. No more waiting for 3 minutes. The look runs at the same time as the captions. Our code mends small slips in a plan instead of asking Claude again. New: a warning when a product photo does not fit the video; the photo stays in the reel. The page of the reel and the window of the worker show for every question which AI was asked, its time and its cost, also when it was busy. Warnings that need the owner are shown openly above the video | Owner request. Google was busy in every test on this day, and the first real reel took 6.3 minutes, half of it waiting | `worker/src/analyse.ts`, `claude.ts`, `gemini.ts`, `captions.ts`, `sarvam.ts`, `planner.ts`, `timeline.ts`, `plain.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cut.ts`, `cache.ts`, `mock.ts`, `worker/test/`, `shared/plan.ts`, `shared/reels.ts`, `web/lib/view.ts`, `web/app/(app)/reels/`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Phase 6, part 2: faster, and the app polished.** The cut starts while the AI services are still working, and each finished file is sent at once: a 33 second clip is ready 125 s after the upload. The page plays a light version, Share and Download give the full reel. Prices in Indian form (₹3,000) in the video, the app and the AI captions. A sheet shows shop name, price, offer, phone and template before a reel is made, and says when the editor is offline. A warning when another price is said than was typed. The logo never lies on the face any more. Time left for uploads and for every step. AI cost on each reel and for the month. Plain errors with Retry, a helpful first screen. The daily limit was tested in the page and in the database | Owner request, Phase 6 | `shared/money.ts` (new), `shared/reels.ts`, `shared/test/`, `worker/src/cut.ts`, `reel.ts`, `job.ts`, `worker.ts`, `web-files.ts`, `layout.ts`, `render-reel.ts`, `ffmpeg.ts`, `render.ts`, `face.ts`, `grade.ts`, `plain.ts`, `worker/remotion/new-arrival.tsx`, `worker/test/`, `web/app/(app)/`, `web/components/`, `web/lib/`, `PROJECT.md` |
 | 2026-12-23 | One-page client demo checklist: what to do the day before, before leaving, in the shop, while filming and while the reel is made, and what helps when something goes wrong. No program code changed | Owner request, Phase 6 | `PROJECT.md` |
+| 2026-12-23 | **A correction right after a new reel starts at once.** Before, the worker first stored the cut video online (98 MB for the 33 second clip, 112 s on a slow connection) and only then took the next job. Now that happens in the background, one part at a time, and gives way whenever a reel needs the connection. When the worker is stopped in the middle, it is sent after the next start, and Ctrl+C no longer waits for it. The folder of a reel on the Mac is never deleted before its cut video is online. When the owner deletes a reel meanwhile, its cut video goes too | Found while measuring the speed for Phase 6 | `worker/src/worker.ts`, `shared/storage.ts`, `shared/test/shared.test.ts`, `PROJECT.md` |

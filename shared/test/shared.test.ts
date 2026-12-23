@@ -34,6 +34,24 @@ test("large files are cut into parts, and the answer about arrived parts is read
   assert.deepEqual(readParts("<R><Part><PartNumber>2</PartNumber><ETag>&quot;abc&quot;</ETag><Size>10</Size></Part></R>"), [{ n: 2, etag: '"abc"', bytes: 10 }]);
 });
 
+test("a large file that is not urgent travels one part at a time, and each part waits for its turn", async (t) => {
+  let now = 0, most = 0, turns = 0, open = false;
+  t.mock.method(globalThis, "fetch", async (r: Request) => {
+    const url = new URL(r.url), n = url.searchParams.get("partNumber");
+    if (!n) return new Response(url.searchParams.has("uploads") ? "<UploadId>7</UploadId>" : "<Location>x</Location>");
+    if (turns) assert.ok(open, `part ${n} did not wait`);
+    most = Math.max(most, ++now); await new Promise((go) => setTimeout(go, 5)); now--;
+    return new Response("", { headers: { etag: `"${n}"` } });
+  });
+  const file = new Blob([new Uint8Array(PART_BYTES * 3 + 5)]), sizes: number[] = [];
+  await storage.put("a.mp4", file, "video/mp4", (n) => sizes.push(n));
+  assert.equal(most, 3); assert.equal(sizes.reduce((a, b) => a + b), file.size);
+
+  most = 0;
+  await storage.put("a.mp4", file, "video/mp4", undefined, async () => { turns++; open = false; await new Promise((go) => setTimeout(go, 5)); open = true; });
+  assert.equal(most, 1); assert.equal(turns, 1 + 4);
+});
+
 test("videos from phones are accepted, other files are not", () => {
   assert.equal(endingOf("video", "IMG_1.MOV", "video/quicktime"), "mov"); assert.equal(endingOf("video", "clip", "video/mp4"), "mp4");
   assert.equal(endingOf("video", "notes.pdf", "application/pdf"), null); assert.equal(endingOf("video", "a.jpg", "image/jpeg"), null);
