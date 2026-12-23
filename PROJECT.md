@@ -54,6 +54,55 @@ In the web app the video, photos, logo, price and offer come from the page, not 
 
 The videos, `/test-assets`, `/worker/assets/music`, `/out` and `.env.local` exist only on this Mac. **GitHub is not a backup of them.**
 
+## Client demo checklist
+
+One page, for showing the app in a shop. Plan about 10 minutes for one reel: filming, typing and uploading, then 2 to 3 minutes of waiting.
+
+**The day before**
+
+- [ ] On the Mac: `npm run check`. Everything must be ok
+- [ ] One reel from the phone over mobile data. Free with `MOCK_AI=true npm run worker`. Then stop it with Ctrl+C
+- [ ] Credit left at Sarvam, Google and Claude. A reel costs about Rs 5 to 8. The limit is 10 new reels a day
+- [ ] Save one good finished reel on the phone. It is the backup when there is no internet in the shop
+
+**Before leaving home**
+
+- [ ] Mac: charger in, lid open, internet on, `npm run worker` running (without `MOCK_AI`)
+- [ ] Phone, with Wi-Fi off: open the live address. It must say "Editor online"
+- [ ] Phone: battery, free space, clean camera lens. Filming in 1080p is enough, 4K takes much longer to send
+
+**In the shop, before filming**
+
+- [ ] Ask the client for permission. Say openly: the video goes to AI services (Sarvam, Google, Claude) that make the captions and the plan. The raw video is deleted after 7 days, the finished reel stays
+- [ ] "Businesses", "Add": name, phone and logo, spelled exactly as they should be in the reel
+- [ ] Write down price and offer. The app shows only what you type and never invents anything. An empty field is hidden
+- [ ] Take 1 to 3 photos of the same product that will be in the video, on a plain background
+
+**Filming, about 30 seconds**
+
+- [ ] Phone upright and a little further away: head and shoulders in the picture, free space above the head
+- [ ] Light from the front, a quiet place, one person speaking. Hindi, Odia or English. The captions are always English
+- [ ] Say hello and the name of the shop, hold the product up, say the price with the word "rupees", say where the shop is
+- [ ] Use the original file. A video sent through WhatsApp loses quality
+
+**Making the reel**
+
+- [ ] "New reel": video, photos, business, price, offer. "Make my reel", then **read the sheet together with the client** before "Yes, make my reel"
+- [ ] It is ready about 2 to 3 minutes after the upload. Meanwhile play Before and After of a reel whose owner has agreed to that
+- [ ] Read the captions together. Tap a wrong word to correct it. Look at "Please check". "Make the reel again" is free and takes about 40 seconds
+- [ ] "Share" to WhatsApp or Instagram. Put the music credit into the caption of the post
+
+**When something goes wrong**
+
+| You see | Do this |
+| --- | --- |
+| "Editor offline" | Nothing is lost, the reel waits. Someone starts `npm run worker` on the Mac |
+| The upload stops | Stay on the page and press "Retry". It goes on where it stopped |
+| Today's limit is reached | Corrections still work. For more: a higher `DAILY_REEL_LIMIT` in `.env.local`, then start the worker again |
+| No internet | Show the reel saved on the phone, film anyway, and send it later |
+
+Before the app is used for paying clients, Vercel Pro is needed, see section 8.
+
 ## 1. What it is and who it is for
 
 A mobile-first web app. A shop owner (first target: cloth sellers in India) supplies a raw phone video of themselves talking, a few product photos, a logo and a business name. The app returns a finished 9:16 reel (1080x1920 MP4) with pauses removed, English captions, text graphics, photos, logo, music and an end card.
@@ -705,7 +754,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 6 (now):** the templates "Offer" and "Shop intro" and a better "New arrival", and a short checklist for showing it to a client. Done: busy AI, speed, prices, the sheet before a reel, errors, expected times and costs.
+1. **Phase 6 (now):** the templates "Offer" and "Shop intro" and a better "New arrival". Their designs are drawn and tested, and wait for the owner's approval (pictures and draft videos in `/out/template-stills`, only on this Mac). After that: choosing and switching the template in the app, and the address on the end card. Done: busy AI, speed, prices, the sheet before a reel, errors, expected times and costs, the client demo checklist.
 
 ### Phases
 
@@ -741,3 +790,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | **Phase 5 finished.** The owner's phone test passed, with one real reel over mobile data. No program code changed | The owner confirmed it | `PROJECT.md` |
 | 2026-12-23 | **Phase 6, part 1: a busy AI no longer holds up a reel.** When Google's Gemini does not start to answer within 25 seconds, Claude looks at still pictures from the video. Without Claude's captions the words of Sarvam are used and marked, without a plan a standard edit. No more waiting for 3 minutes. The look runs at the same time as the captions. Our code mends small slips in a plan instead of asking Claude again. New: a warning when a product photo does not fit the video; the photo stays in the reel. The page of the reel and the window of the worker show for every question which AI was asked, its time and its cost, also when it was busy. Warnings that need the owner are shown openly above the video | Owner request. Google was busy in every test on this day, and the first real reel took 6.3 minutes, half of it waiting | `worker/src/analyse.ts`, `claude.ts`, `gemini.ts`, `captions.ts`, `sarvam.ts`, `planner.ts`, `timeline.ts`, `plain.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cut.ts`, `cache.ts`, `mock.ts`, `worker/test/`, `shared/plan.ts`, `shared/reels.ts`, `web/lib/view.ts`, `web/app/(app)/reels/`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Phase 6, part 2: faster, and the app polished.** The cut starts while the AI services are still working, and each finished file is sent at once: a 33 second clip is ready 125 s after the upload. The page plays a light version, Share and Download give the full reel. Prices in Indian form (₹3,000) in the video, the app and the AI captions. A sheet shows shop name, price, offer, phone and template before a reel is made, and says when the editor is offline. A warning when another price is said than was typed. The logo never lies on the face any more. Time left for uploads and for every step. AI cost on each reel and for the month. Plain errors with Retry, a helpful first screen. The daily limit was tested in the page and in the database | Owner request, Phase 6 | `shared/money.ts` (new), `shared/reels.ts`, `shared/test/`, `worker/src/cut.ts`, `reel.ts`, `job.ts`, `worker.ts`, `web-files.ts`, `layout.ts`, `render-reel.ts`, `ffmpeg.ts`, `render.ts`, `face.ts`, `grade.ts`, `plain.ts`, `worker/remotion/new-arrival.tsx`, `worker/test/`, `web/app/(app)/`, `web/components/`, `web/lib/`, `PROJECT.md` |
+| 2026-12-23 | One-page client demo checklist: what to do the day before, before leaving, in the shop, while filming and while the reel is made, and what helps when something goes wrong. No program code changed | Owner request, Phase 6 | `PROJECT.md` |
