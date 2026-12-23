@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { Details, LIMITS } from "../../shared/reels.ts";
+import { Details, LIMITS, TEMPLATE_IDS } from "../../shared/reels.ts";
 import { storage } from "./files.ts";
 import { me, openDatabase, plainError } from "./session.ts";
 
@@ -29,7 +29,7 @@ export async function logout() {
   redirect("/login");
 }
 
-const Business = z.object({ id: z.uuid().nullable(), name: z.string().trim().min(1).max(80), phone: Details.shape.phone, logoKey: z.string().max(200).nullable() });
+const Business = z.object({ id: z.uuid().nullable(), name: z.string().trim().min(1).max(80), phone: Details.shape.phone, address: Details.shape.address, logoKey: z.string().max(200).nullable() });
 
 export async function saveBusiness(input: z.input<typeof Business>): Promise<Result> {
   const { id: my, db } = await me(), { data: b } = Business.safeParse(input);
@@ -38,7 +38,7 @@ export async function saveBusiness(input: z.input<typeof Business>): Promise<Res
     const size = b.logoKey.startsWith(`${my}/businesses/`) ? await storage().size(b.logoKey) : null;
     if (!size || size > LIMITS.pictureBytes) return { error: "The logo did not arrive. Please choose it again." };
   }
-  const row = { name: b.name, phone: b.phone, logo_key: b.logoKey };
+  const row = { name: b.name, phone: b.phone, address: b.address, logo_key: b.logoKey };
   const before = b.id && (await db.from("businesses").select("logo_key").eq("id", b.id).maybeSingle()).data;
   if (b.id && !before) return { error: "This business was not found." };
   const { error } = b.id ? await db.from("businesses").update(row).eq("id", b.id) : await db.from("businesses").insert(row);
@@ -56,14 +56,14 @@ export async function deleteBusiness(id: string): Promise<Result> {
   redirect("/businesses");
 }
 
-const Fixes = Details.extend({ id: z.uuid(), texts: z.array(z.string()).max(3000) });
+const Fixes = Details.extend({ id: z.uuid(), template: z.enum(TEMPLATE_IDS), texts: z.array(z.string()).max(3000) });
 
-/** Corrected words and details. The job is always a re-render, which has no access to paid services. */
+/** Corrected words and details, or another template. The job is always a re-render, which has no access to paid services. */
 export async function fixReel(input: z.input<typeof Fixes>): Promise<Result> {
   const { db } = await me(), { data: f } = Fixes.safeParse(input);
   if (!f) return { error: "Something in the corrections is too long. Please make it shorter." };
   // Exactly the letters the user typed. Only extra spaces go.
-  const { error } = await db.rpc("fix_reel", { p_id: f.id, p_texts: f.texts.map((t) => t.replace(/\s+/g, " ").trim()), p_business_name: f.businessName, p_phone: f.phone, p_price: f.price, p_offer: f.offer });
+  const { error } = await db.rpc("fix_reel", { p_id: f.id, p_texts: f.texts.map((t) => t.replace(/\s+/g, " ").trim()), p_business_name: f.businessName, p_phone: f.phone, p_address: f.address, p_price: f.price, p_offer: f.offer, p_template: f.template });
   if (error) { console.error(error); return { error: plainError(error) }; }
   revalidatePath(`/reels/${f.id}`);
   return { saved: Date.now() };

@@ -11,7 +11,9 @@ export type Timeline = {
   heroes: { start: number; end: number; icon: "place" | "star" | "none"; words: Word[]; from: number; to: number }[];
   zooms: Zoom[];
 };
-export type Scene = { words: Word[]; photos: number; brand: Brand; seconds: number; productVisible: Range[]; joins: number[] };
+export type Scene = { words: Word[]; photos: number; brand: Brand; seconds: number; productVisible: Range[]; joins: number[];
+  /** The template opens the reel with something of its own, so the first seconds are taken also without a title. */
+  opening?: boolean };
 type Span = { fromWord: number; toWord: number };
 
 export function makeTimeline(plan: Plan, s: Scene): { timeline: Timeline; problems: string[] } {
@@ -39,7 +41,7 @@ export function makeTimeline(plan: Plan, s: Scene): { timeline: Timeline; proble
   }
   // An empty field is simply hidden, also after the owner clears it later.
   const hook = text ? { kind: h.show, text, kicker, end: Math.min(HOOK_SECONDS, s.seconds) } : null;
-  const free = hook ? hook.end + 0.1 : 0;
+  const free = hook || s.opening ? HOOK_SECONDS + 0.1 : 0;
 
   /** Everything that needs its own place on the screen. Two may never be there together. */
   const used: { name: string; start: number; end: number }[] = [];

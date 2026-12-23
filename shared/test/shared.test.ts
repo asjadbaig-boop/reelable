@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { about, Details, endingOf, FULL, guess, jobSeconds, percent, RERENDER, STEPS, watchKey } from "../reels.ts";
+import { about, Details, emptyFor, endingOf, FULL, guess, jobSeconds, percent, RERENDER, STEPS, watchKey } from "../reels.ts";
 import { EDITOR_ONLY, vercelProblems, WEB_NAMES } from "../settings.ts";
 import { openStorage, PART_BYTES, partsOf, readParts } from "../storage.ts";
 
@@ -77,8 +77,16 @@ test("a step that cannot say how far it is still moves, and never claims to be f
 });
 
 test("details stay exactly as typed, only spaces at the ends go", () => {
-  assert.deepEqual(Details.parse({ businessName: " Asha's ", price: "₹3,000", offer: "Buy 1 Get 1 Free" }), { businessName: "Asha's", phone: "", price: "₹3,000", offer: "Buy 1 Get 1 Free" });
-  assert.equal(Details.safeParse({ price: "9".repeat(41) }).success, false);
+  assert.deepEqual(Details.parse({ businessName: " Asha's ", address: " Main Road 1 ", price: "₹3,000", offer: "Buy 1 Get 1 Free" }), { businessName: "Asha's", phone: "", address: "Main Road 1", price: "₹3,000", offer: "Buy 1 Get 1 Free" });
+  assert.equal(Details.safeParse({ price: "9".repeat(41) }).success, false); assert.equal(Details.safeParse({ address: "x".repeat(121) }).success, false);
+});
+
+test("a style says when exactly what it lives from is empty, and is quiet otherwise", () => {
+  const empty = { businessName: "", phone: " ", address: "", price: "", offer: "" };
+  assert.equal(emptyFor("new_arrival", empty), "");
+  assert.match(emptyFor("offer", empty), /price and offer/); assert.equal(emptyFor("offer", { ...empty, price: "₹99" }), "");
+  assert.match(emptyFor("shop_intro", { ...empty, phone: "98" }), /name of your shop/); assert.match(emptyFor("shop_intro", { ...empty, businessName: "Asha" }), /address and phone/);
+  assert.equal(emptyFor("shop_intro", { ...empty, businessName: "Asha", address: "Main Road 1" }), "");
 });
 
 test("Vercel needs all values of the web app, and never gets a key of the editor", () => {

@@ -42,7 +42,7 @@ async function ask<T>(what: string, question: () => PromiseLike<{ data: T | null
     if (!error) return data as T;
     if ((status >= 400 && status < 500 && status !== 429) || attempt === 8) {
       const missing = error.code === "PGRST205" || error.code === "PGRST202" || error.code === "42P01";
-      throw new Error(missing ? "The tables are missing in Supabase. Run supabase/migrations/0001_reels.sql in the SQL Editor first." : `Supabase failed at "${what}" (${status || "no connection"}): ${error.message}`);
+      throw new Error(missing ? "Something is missing in the database. Run the files in supabase/migrations in the SQL Editor of Supabase first, in the order of their numbers." : `Supabase failed at "${what}" (${status || "no connection"}): ${error.message}`);
     }
     await wait(Math.min(30_000, 500 * 2 ** attempt));
   }
@@ -80,8 +80,8 @@ async function download(from: string, file: string, signal: AbortSignal, progres
 async function fillFolder(reel: Reel, dir: string, signal: AbortSignal, progress: (part: number) => void) {
   const file = (...p: string[]) => path.join(dir, ...p), ending = (k: string) => k.split(".").at(-1)!;
   await mkdir(file("assets/originals"), { recursive: true });
-  const { business_name: businessName, phone, price, offer } = reel;
-  await saveJson(file("assets/brand.json"), { businessName, price, offer, phone });
+  const { business_name: businessName, phone, address, price, offer } = reel;
+  await saveJson(file("assets/brand.json"), { businessName, price, offer, phone, address });
   if (reel.job === "full") {
     if (!reel.raw_key) throw new Plain("The video of this reel is not there any more. Please make a new reel.");
     await download(reel.raw_key, file(`raw.${ending(reel.raw_key)}`), signal, progress);
@@ -175,7 +175,7 @@ async function make(reel: Reel, stop: AbortController) {
     await fillFolder(reel, dir, stop.signal, (p) => go("files", p));
     // From now on the page can say how long this takes. A video that cannot be opened is refused by the job, with a reason.
     if (full) { seconds = await probe(file(`raw.${reel.raw_key!.split(".").at(-1)}`)).then((p) => p.duration, () => null); if (seconds) await change({ video_seconds: seconds }); }
-    const done = await runChild({ job: reel.job, dir, music: reel.music_on, early: true }, id, stop.signal, { step: go, paid, ready: (name) => { if (name in to) void send(name); } });
+    const done = await runChild({ job: reel.job, dir, music: reel.music_on, template: reel.template, early: true }, id, stop.signal, { step: go, paid, ready: (name) => { if (name in to) void send(name); } });
 
     go("saving", all ? sent / all : 0);
     await Promise.all((["watch.mp4", "thumb.jpg", "reel.mp4", ...(full ? ["before.mp4"] : [])]).map(send));

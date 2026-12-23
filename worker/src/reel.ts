@@ -9,7 +9,7 @@ import { z } from "zod";
 import { amountsIn, moneyText, moneyWords, priceText } from "../../shared/money.ts";
 import { INR_PER_USD } from "../../shared/prices.ts";
 import { Edit, upgradePlan, type Analysis, type Plan } from "../../shared/plan.ts";
-import { NOT_WATCHED, PLEASE_CHECK, type Step } from "../../shared/reels.ts";
+import { NOT_WATCHED, PLEASE_CHECK, TEMPLATE_IDS, type Step, type Template } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
 import { look } from "./analyse.ts";
 import { readAssets, readBrand, saveJson } from "./assets.ts";
@@ -60,7 +60,9 @@ export function onlyWords(all: Word[], speech: Range[], seconds: number): { word
 
 type Options = { keepAll?: boolean; photos?: string[]; wordsOnly?: boolean; stills?: boolean;
   /** For the web app: music can be off and has its own folder, what does not fit is left out, and someone follows the progress. */
-  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener };
+  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener;
+  /** Without it, the one in edit.json is used. */
+  template?: Template };
 class Finished extends Error {}
 
 /** The whole way from a raw video to a finished reel in `dir`. */
@@ -209,7 +211,7 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
     const { faces, grade } = cut.after!;
     const state: State = { name, input: path.basename(input), assets: path.relative(root, assetsDir), mock, frames: cut.frames, joins, words,
       productVisible: afterCut(analysis.productVisible, keep), faces, photos: assets.photos.map((p) => path.relative(root, p)), logo: assets.logo && path.relative(root, assets.logo), notes: [...notes, ...analysis.concerns] };
-    const edit: Edit = { plan: renumber(plan, order), grade,
+    const edit: Edit = { template: o.template ?? "new_arrival", plan: renumber(plan, order), grade,
       music: { on: o.music ?? true, file: assets.music ? path.relative(root, assets.music) : "", startSeconds: 0, underSpeech: -34, endCard: -21 }, effects: { on: true, volume: 1 } };
     await saveJson(path.join(dir, "state.json"), state);
     await saveJson(path.join(dir, "edit.json"), edit);
@@ -280,7 +282,7 @@ function sceneFor(lines: Line[], heard: Heard[], keep: Range[], a: Analysis, pho
 }
 
 /** The free part. Reads only files. Returns everything the owner should know about this reel. */
-export async function finishReel(dir: string, o: Pick<Options, "stills" | "fit" | "listener"> = {}): Promise<{ notes: string[] }> {
+export async function finishReel(dir: string, o: Pick<Options, "stills" | "fit" | "listener" | "template"> = {}): Promise<{ notes: string[] }> {
   o.listener?.step?.("drawing", 0);
   const state: State = JSON.parse(await readFile(path.join(dir, "state.json"), "utf8"));
   const saved = JSON.parse(await readFile(path.join(dir, "edit.json"), "utf8"));
@@ -290,7 +292,7 @@ export async function finishReel(dir: string, o: Pick<Options, "stills" | "fit" 
   const words = state.words.map((w, i) => ({ ...w, text: texts[i] }));
   // The files keep what the owner typed. Only here it gets the Indian form.
   const typed = await readBrand(path.join(root, state.assets)), brand = { ...typed, price: priceText(typed.price), offer: moneyText(typed.offer) };
-  const { notes } = await renderReel({ root, dir, state, edit: e.data, words, brand, stills: o.stills, fit: o.fit, listener: o.listener });
+  const { notes } = await renderReel({ root, dir, state, edit: { ...e.data, template: o.template ?? e.data.template }, words, brand, stills: o.stills, fit: o.fit, listener: o.listener });
   return { notes: [...state.notes ?? [], ...otherPrice(brand.price, words.map((w) => w.text).join(" ")), ...notes] };
 }
 /** Compared anew each time, so the remark goes as soon as the owner has corrected the price or the captions. */
@@ -305,14 +307,19 @@ async function main() {
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const { values: v, positionals } = parseArgs({ allowPositionals: true, options: {
     rerender: { type: "boolean" }, name: { type: "string" }, assets: { type: "string" }, "keep-all": { type: "boolean" },
-    photo: { type: "string", multiple: true }, "words-only": { type: "boolean" }, stills: { type: "boolean" } } });
+    photo: { type: "string", multiple: true }, "words-only": { type: "boolean" }, stills: { type: "boolean" }, template: { type: "string" } } });
   const clean = (t: string) => t.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "reel";
-  if (positionals.length !== 1) throw new Error('Use: npm run reel -- "test-clips/<file>" [--name <text>] [--assets <folder>] [--keep-all]\n       [--photo <file name>] [--words-only] [--stills]\n  or: npm run rerender -- <name> [--stills]');
+  if (positionals.length !== 1) throw new Error('Use: npm run reel -- "test-clips/<file>" [--name <text>] [--assets <folder>] [--keep-all]\n       [--photo <file name>] [--words-only] [--stills] [--template <name>]\n  or: npm run rerender -- <name> [--stills] [--template <name>]');
+  // "Shop intro", "shop-intro" and "shop_intro" are the same.
+  const template = v.template === undefined ? undefined : TEMPLATE_IDS.find((t) => t === v.template!.trim().toLowerCase().replace(/[\s-]+/g, "_"));
+  if (v.template !== undefined && !template) throw new Error(`There is no template "${v.template}". Use one of these: ${TEMPLATE_IDS.join(", ")}.`);
   if (v.rerender) {
     // Without keys a paid call is impossible, not just unlikely.
     for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
     const dir = path.join(root, "out", clean(positionals[0]));
     if (!existsSync(path.join(dir, "state.json"))) throw new Error(`There is no reel called "${positionals[0]}" in /out. Make it first with npm run reel.`);
+    // Kept, so that the next correction is drawn in the same template.
+    if (template) await saveJson(path.join(dir, "edit.json"), { ...JSON.parse(await readFile(path.join(dir, "edit.json"), "utf8")), template });
     await finishReel(dir, { stills: v.stills });
     console.log("Paid services used: none.");
     return;
@@ -321,7 +328,7 @@ async function main() {
   if (!existsSync(input)) throw new Error(`File not found: ${positionals[0]} (put quotes around names with spaces)`);
   const name = clean(v.name ?? path.parse(input).name) + (process.env.MOCK_AI === "true" ? "-MOCK" : "");
   await makeReel(input, path.join(root, "out", name), path.resolve(v.assets ?? path.join(root, "test-assets")), {
-    keepAll: v["keep-all"], photos: v.photo, wordsOnly: v["words-only"], stills: v.stills });
+    keepAll: v["keep-all"], photos: v.photo, wordsOnly: v["words-only"], stills: v.stills, template });
 }
 if (import.meta.main) main().catch((e) => {
   if (e instanceof Finished) { console.log(`\n${e.message}`); return; }

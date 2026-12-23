@@ -53,8 +53,12 @@ if (DATA.every((n) => env[n])) {
   if (secretKey) {
     say(confirmed > 0, "there is a user who can log in", users ? 'The user is not confirmed. Supabase > Authentication > Users: delete the user and add it again with "Auto Confirm User" ticked.'
       : 'Supabase > Authentication > Users > Add user > Create new user. Tick "Auto Confirm User".');
-    await look("the tables are there", "Supabase > SQL Editor > New query: paste supabase/migrations/0001_reels.sql and press Run.", async () => {
+    const tables = await look("the tables are there", "Supabase > SQL Editor > New query: paste supabase/migrations/0001_reels.sql and press Run.", async () => {
       for (const t of ["businesses", "reels", "cost_logs", "worker_status", "settings"]) if ((await db.from(t).select("id").limit(1)).error) return false;
+      return true;
+    });
+    if (tables) await look("the three templates and the address are there", "Supabase > SQL Editor > New query: paste supabase/migrations/0002_templates.sql and press Run.", async () => {
+      for (const t of ["businesses", "reels"]) if ((await db.from(t).select("address").limit(1)).error) return false;
       return true;
     });
   }

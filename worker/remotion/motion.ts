@@ -6,10 +6,12 @@ export const out = Easing.bezier(0.22, 1, 0.36, 1);
 export const useTime = () => useCurrentFrame() / useVideoConfig().fps;
 
 const FEEL = {
-  /** Quick with a small overshoot: badges, tags, words. */
+  /** Very quick, lands hard: Offer. */
+  slam: { damping: 17, stiffness: 420, mass: 0.6 },
+  /** Quick with a small overshoot: badges, words. */
   pop: { damping: 13, stiffness: 210, mass: 0.7 },
   /** Slower with weight: the product. */
-  heavy: { damping: 13, stiffness: 95, mass: 1 },
+  heavy: { damping: 15, stiffness: 95, mass: 1 },
   /** No overshoot: windows and moves. */
   calm: { damping: 22, stiffness: 130, mass: 0.9 },
 };
@@ -19,5 +21,3 @@ export const springAt = (t: number, at: number, feel: keyof typeof FEEL = "pop")
 /** 1 until just before `end`, then quickly to 0. */
 export const leave = (t: number, end: number, move = 0.22) => interpolate(t, [end - move, end], [1, 0], { ...clamped, easing: Easing.in(Easing.cubic) });
 export const between = (t: number, from: number, to: number, a = 0, b = 1) => interpolate(t, [from, to], [a, b], { ...clamped, easing: out });
-/** Swings like a hanging tag and comes to rest. */
-export const swing = (t: number, at: number, degrees: number) => t < at ? degrees : degrees * Math.exp(-(t - at) * 3.2) * Math.cos((t - at) * 9);

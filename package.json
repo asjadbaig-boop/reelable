@@ -16,6 +16,7 @@
     "cut": "node worker/src/cli.ts",
     "reel": "node worker/src/reel.ts",
     "rerender": "node worker/src/reel.ts --rerender",
+    "previews": "node worker/previews/make.ts",
     "test": "node --test --test-concurrency=3 \"worker/test/*.test.ts\" \"supabase/test/*.test.ts\" \"shared/test/*.test.ts\" \"web/test/*.test.ts\"",
     "typecheck": "tsc -p worker && npm run typecheck -w web"
   },

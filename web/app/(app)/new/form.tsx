@@ -1,14 +1,15 @@
 "use client";
-import { Check, Film, ImagePlus, Music, Plus, RotateCcw, Store, Video } from "lucide-react";
+import { Film, ImagePlus, Music, Plus, RotateCcw, Store, Video } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FileCard, Picker } from "@/components/files.tsx";
+import { Templates } from "@/components/templates.tsx";
 import { Bar, button, card, cx, Field, input, Notice, Offline, Spinner } from "@/components/ui.tsx";
 import { partOf, secondsLeft, uploads, useDraft } from "@/lib/draft.ts";
 import { moneyText, priceText } from "../../../../shared/money.ts";
-import { about, jobSeconds, LIMITS, TEMPLATES } from "../../../../shared/reels.ts";
+import { about, emptyFor, jobSeconds, LIMITS, templateName } from "../../../../shared/reels.ts";
 import { Confirm } from "./confirm.tsx";
 
-export type SavedBusiness = { id: string; name: string; phone: string; logo: string | null };
+export type SavedBusiness = { id: string; name: string; phone: string; address: string; logo: string | null };
 
 function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return <section className={cx(card, "grid grid-cols-1 gap-5 p-5 md:p-6")}><div><h2 className="text-lg">{title}</h2>{hint && <p className="mt-0.5 text-[15px] text-soft">{hint}</p>}</div>{children}</section>;
@@ -23,12 +24,12 @@ export function NewReel({ businesses, full, online }: { businesses: SavedBusines
   const d = useDraft(), f = d.fields, [wrong, setWrong] = useState<{ raw?: string; photo?: string; logo?: string }>({}), video = useRef<HTMLDivElement>(null);
   const raw = d.uploads.find((u) => u.kind === "raw"), logo = d.uploads.find((u) => u.kind === "logo"), photos = d.uploads.filter((u) => u.kind === "photo");
   const chosen = businesses.find((b) => b.id === f.businessId), part = Math.floor(partOf(d.uploads) * 100), stuck = d.uploads.some((u) => u.state === "stuck"), waiting = d.pressed && !d.sending;
-  const [asking, setAsking] = useState(false), left = secondsLeft(d.uploads), time = about(jobSeconds("full", raw?.seconds)), price = priceText(f.price), offer = moneyText(f.offer);
+  const [asking, setAsking] = useState(false), left = secondsLeft(d.uploads), time = about(jobSeconds("full", raw?.seconds)), price = priceText(f.price), offer = moneyText(f.offer), empty = emptyFor(f.template, f);
 
-  const choose = (b: SavedBusiness | null) => uploads.fill(b ? { businessId: b.id, businessName: b.name, phone: b.phone } : { businessId: null, businessName: "", phone: "" });
+  const choose = (b: SavedBusiness | null) => uploads.fill(b ? { businessId: b.id, businessName: b.name, phone: b.phone, address: b.address } : { businessId: null, businessName: "", phone: "", address: "" });
   // The first saved business is chosen, as long as nothing was typed. One that was deleted meanwhile is let go.
   useEffect(() => {
-    if (f.businessId ? !chosen : businesses.length && !f.businessName && !f.phone && !d.uploads.length) choose(businesses[0] ?? null);
+    if (f.businessId ? !chosen : businesses.length && !f.businessName && !f.phone && !f.address && !d.uploads.length) choose(businesses[0] ?? null);
   }, []);
 
   const add = async (kind: "raw" | "photo" | "logo", files: File[]) => {
@@ -72,6 +73,7 @@ export function NewReel({ businesses, full, online }: { businesses: SavedBusines
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="businessName" label="Business name" optional><input id="businessName" value={f.businessName} maxLength={80} autoComplete="organization" onChange={(e) => uploads.fill({ businessName: e.target.value })} className={input} /></Field>
           <Field id="phone" label="Phone" optional><input id="phone" type="tel" inputMode="tel" value={f.phone} maxLength={40} autoComplete="tel" onChange={(e) => uploads.fill({ phone: e.target.value })} className={input} /></Field>
+          <div className="sm:col-span-2"><Field id="address" label="Address" optional hint="Shown at the end of the reel, just as you type it."><input id="address" value={f.address} maxLength={120} autoComplete="street-address" onChange={(e) => uploads.fill({ address: e.target.value })} className={input} /></Field></div>
         </div>
         {!f.businessId && (
           <div className="grid gap-3">
@@ -98,15 +100,8 @@ export function NewReel({ businesses, full, online }: { businesses: SavedBusines
         </div>
       </Part>
 
-      <Part title="Style">
-        <div role="radiogroup" aria-label="Template" className="grid gap-2 sm:grid-cols-3">
-          {TEMPLATES.map((t) => (
-            <label key={t.id} className={cx(CHOICE, "sm:flex-col sm:items-start sm:gap-1 sm:py-4", t.ready ? look(true) : "cursor-not-allowed! border-line text-soft")}>
-              <input type="radio" name="template" checked={t.ready} disabled={!t.ready} readOnly className="sr-only" />
-              <span className="grow"><span className="block font-semibold">{t.name}</span><span className="block text-sm font-normal text-soft">{t.about}</span></span>
-              {t.ready ? <Check aria-hidden className="size-5 shrink-0 sm:hidden" /> : <span className="shrink-0 rounded-full bg-paper px-2.5 py-1 text-xs font-medium">Coming soon</span>}
-            </label>))}
-        </div>
+      <Part title="Style" hint="You can change it when the reel is finished. That is free.">
+        <Templates name="template" value={f.template} onChange={(template) => uploads.fill({ template })} />
         <label className="flex min-h-12 cursor-pointer items-center gap-3 text-[15px]">
           <Music aria-hidden className="size-5 text-soft" /><span className="grow font-medium">Quiet background music</span>
           <input type="checkbox" role="switch" checked={f.music} onChange={(e) => uploads.fill({ music: e.target.checked })} className="peer sr-only" />
@@ -127,7 +122,8 @@ export function NewReel({ businesses, full, online }: { businesses: SavedBusines
         <button type="submit" disabled={full || d.sending || (waiting && !stuck)} className={cx(button.main, "min-h-14 w-full text-base")}>{d.sending || (waiting && !stuck) ? <><Spinner />{d.sending ? "Sending ..." : `Uploading ${part}%`}</> : "Make my reel"}</button>
       </div>
       <Confirm open={asking} onClose={() => setAsking(false)} onSend={() => { setAsking(false); uploads.press(); }}
-        rows={[["Shop name", f.businessName.trim()], ["Price", price], ["Offer", offer], ["Phone", f.phone.trim()], ["Template", TEMPLATES.find((t) => t.id === f.template)!.name]]}>
+        rows={[["Shop name", f.businessName.trim()], ["Price", price], ["Offer", offer], ["Phone", f.phone.trim()], ["Address", f.address.trim()], ["Style", templateName(f.template)]]}>
+        {empty && <Notice look="wait">{empty}</Notice>}
         {!online && <Offline />}
         {online && <p className="text-[15px] text-soft">{part < 100 ? <>Your files are still uploading ({part}%{left !== null && `, ${about(left)} left`}). Please keep this page open until then. After that your reel takes {time}.</> : `Your reel is ready in ${time}. You can close the app while you wait.`}</p>}
       </Confirm>

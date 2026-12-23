@@ -1,6 +1,6 @@
 // GET: how far a reel is. PUT: "Make my reel", all files are there.
 import { z } from "zod";
-import { Details, LIMITS, TEMPLATES } from "../../../../../shared/reels.ts";
+import { Details, LIMITS, TEMPLATE_IDS } from "../../../../../shared/reels.ts";
 import { Refusal, route } from "@/lib/api.ts";
 import { storage } from "@/lib/files.ts";
 import { must, plainError } from "@/lib/session.ts";
@@ -19,7 +19,7 @@ export const GET = route<Params>(async ({ me, params }) => {
 
 const NewReel = Details.extend({
   businessId: z.uuid().nullable(), keepBusiness: z.boolean(), music: z.boolean(),
-  template: z.enum(TEMPLATES.filter((t) => t.ready).map((t) => t.id) as ["new_arrival"]),
+  template: z.enum(TEMPLATE_IDS),
   rawKey: z.string(), logoKey: z.string().nullable(), photoKeys: z.array(z.string()).max(LIMITS.photos),
 });
 
@@ -46,12 +46,12 @@ export const PUT = route<Params>(async ({ me, params, body }) => {
     else {
       const own = logoKey && `${me.id}/businesses/${crypto.randomUUID()}.${logoKey.split(".").at(-1)}`;
       if (own) await storage().copy(logoKey!, own);
-      businessId = (await must("save the business", me.db.from("businesses").insert({ name: r.businessName, phone: r.phone, logo_key: own }).select("id").single())).id;
+      businessId = (await must("save the business", me.db.from("businesses").insert({ name: r.businessName, phone: r.phone, address: r.address, logo_key: own }).select("id").single())).id;
     }
   }
   // The database still has a place for a language. Nobody reads it, because the captions are always in English.
   const { error } = await me.db.rpc("submit_reel", {
-    p_id: id, p_business_id: businessId, p_business_name: r.businessName, p_phone: r.phone, p_price: r.price, p_offer: r.offer,
+    p_id: id, p_business_id: businessId, p_business_name: r.businessName, p_phone: r.phone, p_address: r.address, p_price: r.price, p_offer: r.offer,
     p_language: "hindi", p_template: r.template, p_music_on: r.music, p_raw_key: r.rawKey, p_logo_key: logoKey, p_photo_keys: r.photoKeys });
   if (error) { if (error.code !== "P0001") console.error(error); throw new Refusal(plainError(error)); }
   return { businessId };

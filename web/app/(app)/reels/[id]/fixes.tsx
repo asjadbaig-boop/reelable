@@ -1,21 +1,22 @@
 "use client";
 import { Play, RotateCcw } from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
+import { Templates } from "@/components/templates.tsx";
 import { button, card, cx, Field, input, Notice, Spinner } from "@/components/ui.tsx";
 import { fixReel } from "@/lib/actions.ts";
 import type { ReelView } from "@/lib/view.ts";
 import { moneyText, priceText } from "../../../../../shared/money.ts";
 import { makePages } from "../../../../../shared/pages.ts";
-import { LIMITS, type CaptionWord, type Details } from "../../../../../shared/reels.ts";
+import { emptyFor, LIMITS, type CaptionWord, type Details } from "../../../../../shared/reels.ts";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const FIELDS = [["price", "Price", 40], ["offer", "Offer", 80], ["businessName", "Business name", 80], ["phone", "Phone", 40]] as const;
+const FIELDS = [["price", "Price", 40], ["offer", "Offer", 80], ["businessName", "Business name", 80], ["phone", "Phone", 40], ["address", "Address", 120]] as const;
 
 /** What an amount will look like, when that is not what was typed. */
 const shown = (field: string, typed: string) => { const text = field === "price" ? priceText(typed) : field === "offer" ? moneyText(typed) : typed.trim(); return text === typed.trim() ? undefined : `Shown as ${text}`; };
 
 export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionWord[]; onPlay: (from: number, to: number) => void }) {
-  const [texts, setTexts] = useState(() => words.map((w) => w.text)), [details, setDetails] = useState<Details>(reel.details), [error, setError] = useState(""), [saving, start] = useTransition();
+  const [texts, setTexts] = useState(() => words.map((w) => w.text)), [details, setDetails] = useState<Details>(reel.details), [template, setTemplate] = useState(reel.template), [error, setError] = useState(""), [saving, start] = useTransition();
   // The lines as they were when the page was opened, so nothing jumps while you type. `place`: the phrase, or in older reels the word, that a doubt is about.
   const { all, lines, ends } = useMemo(() => { const all = words.map((w, i) => ({ ...w, i, place: w.phrase ?? -i - 1 })); return { all, lines: makePages(all), ends: new Map(all.map((w) => [w.place, w.i])) }; }, [words]);
   // A place counts as checked as soon as one of its words was changed.
@@ -23,16 +24,23 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
   const open = [...new Map(all.filter(unsure).map((w) => [w.place, w.doubt])).values()], doubts = open.length;
   // The same reason for many lines is said once, above them.
   const often = open.find((d) => open.filter((x) => x === d).length > 3);
-  const changed = texts.filter((t, i) => t.trim() !== words[i].text).length + FIELDS.filter(([k]) => details[k].trim() !== reel.details[k]).length;
-  const save = () => start(async () => { const a = await fixReel({ id: reel.id, texts, ...details }).catch(() => ({ error: "No answer from the server. Please try again." })); setError(a.error ?? ""); });
+  const changed = texts.filter((t, i) => t.trim() !== words[i].text).length + FIELDS.filter(([k]) => details[k].trim() !== reel.details[k]).length + Number(template !== reel.template);
+  const save = () => start(async () => { const a = await fixReel({ id: reel.id, template, texts, ...details }).catch(() => ({ error: "No answer from the server. Please try again." })); setError(a.error ?? ""); });
 
   return (
     <form className={cx(card, "grid gap-6 p-5 md:p-6")} onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <div><h2 className="text-lg">Corrections</h2><p className="mt-0.5 text-[15px] text-soft">Change words, price or offer. The reel is made again for free, without asking any AI.</p></div>
+      <div><h2 className="text-lg">Change your reel</h2><p className="mt-0.5 text-[15px] text-soft">Another style, other words, price or offer. The reel is made again for free, without asking any AI.</p></div>
 
+      <div className="grid gap-3">
+        <h3 className="text-base">Style</h3>
+        <Templates name="fix-template" value={template} onChange={setTemplate} />
+        {template !== reel.template && emptyFor(template, details) && <Notice look="wait">{emptyFor(template, details)}</Notice>}
+      </div>
+
+      <h3 className="-mb-3 text-base">Details</h3>
       <div className="grid gap-4 sm:grid-cols-2">
         {FIELDS.map(([k, label, most]) => (
-          <Field key={k} id={`fix-${k}`} label={label} hint={shown(k, details[k])}><input id={`fix-${k}`} value={details[k]} maxLength={most} autoComplete="off" inputMode={k === "phone" ? "tel" : undefined} onChange={(e) => setDetails({ ...details, [k]: e.target.value })} className={input} /></Field>))}
+          <div key={k} className={cx(k === "address" && "sm:col-span-2")}><Field id={`fix-${k}`} label={label} hint={shown(k, details[k])}><input id={`fix-${k}`} value={details[k]} maxLength={most} autoComplete="off" inputMode={k === "phone" ? "tel" : undefined} onChange={(e) => setDetails({ ...details, [k]: e.target.value })} className={input} /></Field></div>))}
       </div>
       <p className="-mt-3 text-sm text-soft">Shown just as you type it, only amounts get the Indian form. An empty field is hidden in the reel.</p>
 

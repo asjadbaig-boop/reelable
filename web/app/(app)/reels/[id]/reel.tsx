@@ -7,7 +7,7 @@ import { button, card, cx, Notice, Spinner } from "@/components/ui.tsx";
 import { retryReel } from "@/lib/actions.ts";
 import type { Progress, ReelView } from "@/lib/view.ts";
 import { costText } from "../../../../../shared/money.ts";
-import { PLEASE_CHECK } from "../../../../../shared/reels.ts";
+import { PLEASE_CHECK, templateName } from "../../../../../shared/reels.ts";
 import { Fixes } from "./fixes.tsx";
 import { Player, type PlayerHandle } from "./player.tsx";
 import { Share } from "./share.tsx";
@@ -53,7 +53,7 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
     <div className="mt-2 grid items-start gap-5 md:grid-cols-[340px_minmax(0,1fr)] md:grid-rows-[auto_auto_1fr] md:gap-x-10">
       <header className={right}>
         <h1 className="text-2xl md:text-3xl">{r.title}</h1>
-        <p className="mt-1 text-soft">{r.when}{r.seconds && r.version && !working ? ` · ${Math.round(r.seconds)} seconds` : ""}{r.made && live.status === "done" ? ` · made in ${r.made < 90 ? `${r.made} s` : `${Math.round(r.made / 60)} min`}` : ""}</p>
+        <p className="mt-1 text-soft">{r.when}{` · ${templateName(r.template)}`}{r.seconds && r.version && !working ? ` · ${Math.round(r.seconds)} seconds` : ""}{r.made && live.status === "done" ? ` · made in ${r.made < 90 ? `${r.made} s` : `${Math.round(r.made / 60)} min`}` : ""}</p>
       </header>
 
       <div ref={status} className={cx("grid scroll-mt-24 gap-4 empty:hidden", right)}>

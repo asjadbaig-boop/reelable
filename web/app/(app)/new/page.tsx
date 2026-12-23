@@ -9,10 +9,10 @@ export const metadata: Metadata = { title: "New reel" };
 export default async function New() {
   const { db } = await me();
   const [rows, today, { daily_reel_limit: most }, online, { data: last }] = await Promise.all([
-    must("list your businesses", db.from("businesses").select("id, name, phone, logo_key").order("name")), must("count today's reels", db.rpc("reels_today")),
+    must("list your businesses", db.from("businesses").select("id, name, phone, address, logo_key").order("name")), must("count today's reels", db.rpc("reels_today")),
     must("read the limit", db.from("settings").select("daily_reel_limit").single()), must("ask for the editor", db.rpc("editor_online")),
     db.from("reels").select("business_id").not("business_id", "is", null).order("submitted_at", { ascending: false }).limit(1)]);
-  const businesses: SavedBusiness[] = await Promise.all(rows.map(async (b) => ({ id: b.id, name: b.name, phone: b.phone, logo: await viewLink(b.logo_key) })));
+  const businesses: SavedBusiness[] = await Promise.all(rows.map(async (b) => ({ id: b.id, name: b.name, phone: b.phone, address: b.address, logo: await viewLink(b.logo_key) })));
   // The one that was used last comes first.
   businesses.sort((a, b) => Number(b.id === last?.[0]?.business_id) - Number(a.id === last?.[0]?.business_id));
   const full = (today as number) >= most;

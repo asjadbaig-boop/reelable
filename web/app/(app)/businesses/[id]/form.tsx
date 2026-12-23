@@ -10,8 +10,8 @@ import { Refused } from "@/lib/send.ts";
 type Logo = { preview: string; key: string | null; part: number | null };
 const NO_ANSWER: Result = { error: "No answer from the server. Please try again." };
 
-export function BusinessForm(b: { id: string | null; name: string; phone: string; logoKey: string | null; logo: string | null }) {
-  const [name, setName] = useState(b.name), [phone, setPhone] = useState(b.phone);
+export function BusinessForm(b: { id: string | null; name: string; phone: string; address: string; logoKey: string | null; logo: string | null }) {
+  const [name, setName] = useState(b.name), [phone, setPhone] = useState(b.phone), [address, setAddress] = useState(b.address);
   const [logo, setLogo] = useState<Logo | null>(b.logo ? { preview: b.logo, key: b.logoKey, part: null } : null), [logoError, setLogoError] = useState("");
   const [result, setResult] = useState<Result>({}), [busy, start] = useTransition(), [sure, setSure] = useState(false), stop = useRef<AbortController>(null);
   useEffect(() => () => stop.current?.abort(), []);
@@ -29,7 +29,7 @@ export function BusinessForm(b: { id: string | null; name: string; phone: string
     } catch (e) { if (!mine.signal.aborted) { setLogo(null); setLogoError(e instanceof Refused ? e.message : "The logo did not arrive. Please check your connection and choose it again."); } }
   };
   // After a success the server opens the list, so nothing comes back from these two.
-  const save = () => start(async () => setResult(name.trim() ? await saveBusiness({ id: b.id, name, phone, logoKey: logo?.key ?? null }).catch(notMoved) ?? {} : { error: "Please enter the name of the business." }));
+  const save = () => start(async () => setResult(name.trim() ? await saveBusiness({ id: b.id, name, phone, address, logoKey: logo?.key ?? null }).catch(notMoved) ?? {} : { error: "Please enter the name of the business." }));
   const remove = () => start(async () => setResult(await deleteBusiness(b.id!).catch(notMoved) ?? {}));
 
   return (
@@ -37,6 +37,7 @@ export function BusinessForm(b: { id: string | null; name: string; phone: string
       <div className={cx(card, "grid gap-5 p-5 md:p-6")}>
         <Field id="name" label="Business name"><input id="name" value={name} required maxLength={80} autoComplete="organization" onChange={(e) => setName(e.target.value)} className={input} /></Field>
         <Field id="phone" label="Phone" optional hint="Shown in the reel exactly as you type it."><input id="phone" type="tel" inputMode="tel" value={phone} maxLength={40} autoComplete="tel" onChange={(e) => setPhone(e.target.value)} className={input} /></Field>
+        <Field id="address" label="Address" optional hint="Shown at the end of the reel."><input id="address" value={address} maxLength={120} autoComplete="street-address" onChange={(e) => setAddress(e.target.value)} className={input} /></Field>
         <div className="grid gap-2">
           <p className="text-[15px] font-medium">Logo <span className="font-normal text-soft">(optional)</span></p>
           {logo && (

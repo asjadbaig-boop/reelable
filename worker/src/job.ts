@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { LIMITS } from "../../shared/reels.ts";
+import { LIMITS, type Template } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
 import type { Edit } from "../../shared/plan.ts";
 import { probe } from "./ffmpeg.ts";
@@ -14,8 +14,8 @@ import { explain, Plain, type Cost, type Listener } from "./plain.ts";
 import { finishReel, makeReel, root } from "./reel.ts";
 import { beforeVideo, lightVersion, readyPicture, thumbnail } from "./web-files.ts";
 
-/** `early`: whoever gave the order wants to hear about each finished file at once. */
-export type Order = { job: "full" | "rerender"; dir: string; music: boolean; early?: boolean };
+/** `early`: whoever gave the order wants to hear about each finished file at once. Without a `template` a reel keeps the one it has. */
+export type Order = { job: "full" | "rerender"; dir: string; music: boolean; template?: Template; early?: boolean };
 export type Report = { step: Parameters<NonNullable<Listener["step"]>> } | { paid: Cost } | { ready: string } | { done: { notes: string[]; credit: string; seconds: number } } | { failed: ReturnType<typeof explain> };
 
 /** The settings a job may see: never the keys of the database and the bucket, and for corrections no AI key either, so a paid call is impossible. */
@@ -47,13 +47,13 @@ export async function runJob(o: Order, listener: Listener): Promise<{ notes: str
   const assets = path.join(o.dir, "assets"), reel = path.join(o.dir, "reel.mp4");
   await readyPictures(assets);
   let made: { notes: string[] };
-  if (o.job === "rerender") made = await finishReel(o.dir, { fit: true, listener });
+  if (o.job === "rerender") made = await finishReel(o.dir, { template: o.template, fit: true, listener });
   else {
     const raw = path.join(o.dir, (await readdir(o.dir)).find((f) => /^raw\.\w+$/.test(f)) ?? "raw.mp4");
     const p = await probe(raw).catch(() => { throw new Plain("This video could not be opened. Please make a new reel and upload the original file from the phone."); });
     if (p.duration > LIMITS.videoSeconds + 1) throw new Plain(`This video is ${Math.floor(p.duration / 60)}:${String(Math.floor(p.duration % 60)).padStart(2, "0")} minutes long. The limit is ${LIMITS.videoSeconds / 60} minutes. Please make it shorter and upload it again.`);
     [made] = await Promise.all([
-      makeReel(raw, o.dir, assets, { music: o.music, musicDir: path.join(root, "worker/assets/music"), fit: true, listener }),
+      makeReel(raw, o.dir, assets, { template: o.template, music: o.music, musicDir: path.join(root, "worker/assets/music"), fit: true, listener }),
       beforeVideo(raw, path.join(o.dir, "before.mp4")).then(() => listener.ready?.("before.mp4"))]);
   }
   listener.ready?.("reel.mp4");

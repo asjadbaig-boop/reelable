@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { Brand } from "../../shared/plan.ts";
+import { contrast, shopColor, toHex } from "./colors.ts";
 import { ffmpeg, probe } from "./ffmpeg.ts";
 
 export type Assets = { brand: Brand; logo: string | null; photos: string[]; music: string | null };
@@ -39,8 +40,8 @@ export async function readAssets(dir: string, chosen: string[] = [], musicDir = 
     photos: photos.slice(0, 6), music: licensed[0] ?? null };
 }
 
-/** Cut empty space around a logo and find its background colour. The logo itself is not changed. */
-export async function prepareLogo(input: string, output: string): Promise<{ width: number; height: number; background: string | null }> {
+/** Cuts empty space around a logo, and finds the colour of the shop in it. The logo itself is not changed. `background` and `color` are null when the logo is a photo or see-through. */
+export async function prepareLogo(input: string, output: string): Promise<{ width: number; height: number; background: string | null; color: string | null }> {
   const { width: w, height: h } = await probe(input);
   const { stdout: b } = await ffmpeg(["-i", input, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
   const at = (x: number, y: number) => b.subarray((y * w + x) * 4, (y * w + x) * 4 + 4);
@@ -55,8 +56,14 @@ export async function prepareLogo(input: string, output: string): Promise<{ widt
     return { x, y, w: Math.min(w, r + pad) - x, h: Math.min(h, d + pad) - y };
   })();
   await ffmpeg(["-i", input, "-frames:v", "1", "-vf", `crop=${box.w}:${box.h}:${box.x}:${box.y}`, "-update", "1", output]);
-  const hex = (n: number) => n.toString(16).padStart(2, "0");
-  return { width: box.w, height: box.h, background: flat && !clear ? `#${hex(corner[0])}${hex(corner[1])}${hex(corner[2])}` : null };
+  return { width: box.w, height: box.h, background: flat && !clear ? toHex(corner) : null, color: flat ? shopColor(b, clear ? null : [...corner]) : null };
+}
+/** Can a logo without its background be read on this colour? White letters cannot stand on white paper; such a logo keeps its own background. */
+export async function readsOn(file: string, ground: string): Promise<boolean> {
+  const { stdout: b } = await ffmpeg(["-i", file, "-frames:v", "1", "-vf", "scale=160:-2", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+  let all = 0, good = 0;
+  for (let i = 0; i < b.length; i += 4) if (b[i + 3] > 128) { all++; if (contrast(toHex(b.subarray(i, i + 3)), ground) >= 2) good++; }
+  return good > all * 0.3;
 }
 
 export const saveJson = (file: string, v: unknown) => writeFile(file, JSON.stringify(v, null, 2) + "\n");

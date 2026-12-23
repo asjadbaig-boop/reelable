@@ -1,10 +1,11 @@
 // The forms every AI answer and every owner file must match. Words are referred to by number, never by time,
 // so the AI cannot place something in the middle of a word.
 import { z } from "zod";
+import { TEMPLATE_IDS } from "./reels.ts";
 
 const text = z.string().trim().default("");
 /** What the owner typed. Empty means hidden. Nothing in a reel may say more than this. */
-export const Brand = z.object({ businessName: text, price: text, offer: text, phone: text }).strict();
+export const Brand = z.object({ businessName: text, price: text, offer: text, phone: text, address: text }).strict();
 export type Brand = z.infer<typeof Brand>;
 
 const wordNo = z.int().min(1);
@@ -64,6 +65,8 @@ export type Grade = z.infer<typeof Grade>;
 
 /** edit.json: everything the owner may change by hand before a free re-render. */
 export const Edit = z.object({
+  /** The look. The plan is the same for all of them, so it can be changed at any time. */
+  template: z.enum(TEMPLATE_IDS).default("new_arrival"),
   plan: Plan,
   grade: Grade,
   music: z.object({

@@ -1,7 +1,7 @@
 // What the pages show about a reel. Runs on the server; only what is needed goes to the phone.
 import "server-only";
 import { moneyText, priceText } from "../../shared/money.ts";
-import { watchKey, type CaptionWord, type Details, type Reel, type Status, type Step } from "../../shared/reels.ts";
+import { watchKey, type CaptionWord, type Details, type Reel, type Status, type Step, type Template } from "../../shared/reels.ts";
 import { viewLink } from "./files.ts";
 import { must } from "./session.ts";
 import type { Me } from "./api.ts";
@@ -56,7 +56,7 @@ export async function news({ db }: Me): Promise<{ news: string; online: boolean;
 }
 
 export type ReelView = {
-  id: string; title: string; when: string; progress: Progress; details: Details;
+  id: string; title: string; when: string; progress: Progress; details: Details; template: Template;
   /** Changes with each new version of the finished reel. */
   version: string;
   /** `video`: light, for watching here. `full`: the finished file in full quality, for Share. `download`: the same as a download. */
@@ -80,7 +80,7 @@ export async function reelView({ db }: Me, id: string): Promise<ReelView | null>
   return {
     id: r.id, title: titleOf(r), when: whenOf(r.submitted_at ?? r.created_at),
     progress: { status: r.status, job: r.job, step: r.step, progress: r.progress, error: r.error, online, length: r.video_seconds },
-    version: r.reel_key ?? "", details: { businessName: r.business_name, phone: r.phone, price: r.price, offer: r.offer },
+    version: r.reel_key ?? "", details: { businessName: r.business_name, phone: r.phone, address: r.address, price: r.price, offer: r.offer }, template: r.template,
     video: await viewLink(watchKey(r.reel_key) ?? r.reel_key), full: await viewLink(r.reel_key), before: await viewLink(r.before_key), poster: await viewLink(r.thumb_key), download: await viewLink(r.reel_key, name), fileName: name,
     words: state && !r.files_deleted_at ? state.words.map((w, i) => ({ text: r.texts[i] ?? w.text, was: w.text, start: w.start, end: w.end, doubt: w.doubt, afterPause: w.afterPause, phrase: w.phrase })) : null,
     why: r.files_deleted_at ? "The working files of this reel were deleted to save space, so it cannot be corrected any more. The finished reel stays." : "",

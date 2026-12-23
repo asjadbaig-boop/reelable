@@ -1,4 +1,4 @@
-// Runs the real migration in a small Postgres inside this process. Free, no connection to Supabase.
+// Runs the real migrations in a small Postgres inside this process. Free, no connection to Supabase.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +21,7 @@ const SUPABASE = `
 before(async () => {
   db = await PGlite.create();
   await db.exec(SUPABASE);
-  await db.exec(await readFile(path.join(import.meta.dirname, "../migrations/0001_reels.sql"), "utf8"));
+  for (const name of ["0001_reels.sql", "0002_templates.sql"]) await db.exec(await readFile(path.join(import.meta.dirname, "../migrations", name), "utf8"));
 });
 beforeEach(() => db.exec("reset role; truncate public.businesses, public.reels, public.cost_logs, public.worker_status cascade; update public.settings set daily_reel_limit = 10"));
 
@@ -190,4 +190,39 @@ test("deleting a business keeps its reels, and deleting a reel keeps what it cos
   assert.equal((await one("select business_name from public.reels")).business_name, "Shop");
   await as("worker", "delete from public.reels");
   assert.equal(Number((await one("select cost_inr from public.cost_logs")).cost_inr), 2);
+});
+
+test("the address belongs to the business and the reel, and has a limit", async () => {
+  const [shop] = await as(A, "insert into public.businesses (name, address) values ('Shop', 'Main Road 1') returning id, address");
+  assert.equal(shop.address, "Main Road 1");
+  assert.equal((await as(A, "update public.businesses set address = 'Main Road 2' returning address"))[0].address, "Main Road 2");
+  await refuses(as(A, "update public.businesses set address = $1", ["x".repeat(121)]), /check constraint/);
+  await refuses(as("anon", "update public.businesses set address = ''"), /permission denied/);
+  const id = await open(A), folder = `${A}/reels/${id}/`;
+  await as(A, "select public.submit_reel(p_id => $1, p_business_id => null, p_business_name => 'Shop', p_phone => '', p_price => '', p_offer => '', p_language => 'hindi', p_template => 'shop_intro', p_music_on => true, p_raw_key => $2, p_logo_key => null, p_photo_keys => '{}', p_address => ' Main Road 1 ')", [id, `${folder}raw.mov`]);
+  assert.deepEqual(await one("select address, template, status from public.reels"), { address: "Main Road 1", template: "shop_intro", status: "queued" });
+});
+
+test("a finished reel gets another template for free, and only one that exists", async () => {
+  const id = await finished(A), change = (who: string, more: string) => as(who, `select public.fix_reel(p_id => $1, p_texts => '{a,a}', p_business_name => 'Shop', p_phone => '', p_price => '', p_offer => ''${more})`, [id]);
+  await refuses(change(A, ", p_template => 'disco'"), /check constraint/);
+  await refuses(change(B, ", p_template => 'offer'"), /could not be saved/);
+  await change(A, ", p_template => 'offer', p_address => 'Main Road 1'");
+  const r = await claim();
+  assert.deepEqual([r.job, r.template, r.address], ["rerender", "offer", "Main Road 1"]);
+  // An app from before this change does not send the two new details. They stay as they are.
+  await db.exec("update public.reels set status = 'done'");
+  await fix(A, id, ["b", "c"]);
+  assert.deepEqual(await one("select template, address, texts from public.reels"), { template: "offer", address: "Main Road 1", texts: ["b", "c"] });
+  // An empty address is a wish too: it is hidden then.
+  await db.exec("update public.reels set status = 'done'");
+  await change(A, ", p_address => ''");
+  assert.deepEqual(await one("select template, address from public.reels"), { template: "offer", address: "" });
+});
+
+test("nobody but a logged-in user can call the changed functions", async () => {
+  for (const f of ["submit_reel(gen_random_uuid(), null, '', '', '', '', '', '', true, '', null, '{}')", "fix_reel(gen_random_uuid(), '{}', '', '', '', '')"]) {
+    await refuses(as("anon", `select public.${f}`), /permission denied/);
+    await refuses(as("worker", `select public.${f}`), /permission denied/);
+  }
 });

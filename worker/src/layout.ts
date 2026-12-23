@@ -5,19 +5,10 @@ import type { Range } from "./ranges.ts";
 export const W = 1080, H = 1920;
 /** Kept free for Instagram's own buttons and text. Instagram gives no official numbers for normal Reels. */
 export const SAFE = { top: 236, bottom: 400, left: 48, right: 150 };
-export const CAPTION = { left: 70, right: 150, top: 1402, bottom: 1520 };
+/** One line in the middle, at the same place in every template. */
+export const CAPTION = { left: 150, right: 150, top: 1402, bottom: 1520 };
 export const LOGO = { w: 176, h: 112 };
-/** Product scene: the speaker moves into this window, so nothing covers them. */
-export const PANEL = { x: 600, y: SAFE.top, w: 432, h: 764, scale: 0.62 };
-export const PRODUCT = { x: 48, y: 340, w: 500, h: 650 };
-/** Room for price and offer below the product. Right edge stays clear of Instagram's buttons. */
-export const DEAL = { x: 60, y: 1030, w: 870, h: 350 };
 export const HOOK_SECONDS = 2.3;
-export const END_SECONDS = 4;
-/** The brand colour sweeps over the last picture for this long, then the end card builds up. */
-export const SWEEP = 0.3;
-/** When each part of the end card comes in, in seconds. The sounds use the same times. */
-export const END_AT = { logo: 0.2, product: 0.3, price: 0.68, offer: 0.98, call: 1.45 };
 
 export type Box = { x: number; y: number; w: number; h: number };
 
@@ -42,15 +33,17 @@ export function touches(h: Box, b: Box): boolean {
 
 /** Room between the logo and a face, and the shortest time for which it is worth showing. */
 const LOGO_AIR = 26, LOGO_LEAST = 1.5;
-/** The logo over the video is only there while it is clear of the face. It goes to the top corner where that is longer. `from` and `to`: the time in which it may be there. */
-export function logoPlace(heads: { t: number; box: Box }[], from: number, to: number): { corner: "left" | "right"; times: Range[] } {
+/** The logo over the video is only there while it is clear of the face. It goes to the top corner where that is longer. `spans`: the times in which it may be there. */
+export function logoPlace(heads: { t: number; box: Box }[], spans: Range[]): { corner: "left" | "right"; times: Range[] } {
   const [right, left] = (["right", "left"] as const).map((corner) => {
     const box = { x: (corner === "left" ? SAFE.left : W - SAFE.left - LOGO.w) - LOGO_AIR, y: SAFE.top - LOGO_AIR, w: LOGO.w + 2 * LOGO_AIR, h: LOGO.h + 2 * LOGO_AIR }, times: Range[] = [];
-    let start = from;
-    const free = (end: number) => { if (end - start >= LOGO_LEAST) times.push({ start, end }); };
-    // Faces are looked for a few times a second, so a little time on both sides belongs to each hit.
-    for (const h of heads) if (h.t > from - 0.2 && h.t < to && touches(h.box, box)) { free(h.t - 0.2); start = Math.max(start, h.t + 0.2); }
-    free(to);
+    for (const s of spans) {
+      let start = s.start;
+      const free = (end: number) => { if (end - start >= LOGO_LEAST) times.push({ start, end }); };
+      // Faces are looked for a few times a second, so a little time on both sides belongs to each hit.
+      for (const h of heads) if (h.t > s.start - 0.2 && h.t < s.end && touches(h.box, box)) { free(h.t - 0.2); start = Math.max(start, h.t + 0.2); }
+      free(s.end);
+    }
     return { corner, times };
   }), long = (p: typeof left) => p.times.reduce((n, r) => n + r.end - r.start, 0);
   return long(left) > long(right) + 0.01 ? left : right;
@@ -95,16 +88,69 @@ export function pathAt(all: PathPoint[], t: number, joins: number[] = []): PathP
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
-/** The window that shows the video, and the video's size and place inside it. `card` goes from 0 to 1. */
-export function videoPlace(p: PathPoint, card: number, zoom: number) {
-  const s = PANEL.scale;
-  const box = { x: mix(0, PANEL.x, card), y: mix(0, PANEL.y, card), w: mix(W, PANEL.w, card), h: mix(H, PANEL.h, card) };
-  // Zoom towards the face, but never so far down that the chin reaches the captions.
-  const limit = CAPTION.top + p.shift - 14;
-  const still = zoom > 1.001 ? Math.min(limit, Math.max(p.y, (p.chin * zoom - limit) / (zoom - 1))) : p.y;
-  const full = { x: p.x * (1 - zoom), y: still * (1 - zoom) - p.shift };
-  const small = { x: clamp(PANEL.w / 2 - s * p.x, PANEL.w - s * W, 0), y: clamp(PANEL.h * 0.46 - s * p.y, PANEL.h - s * H, 0) };
-  return { box, scale: mix(zoom, s, card), x: mix(full.x, small.x, card), y: mix(full.y, small.y, card), radius: 36 * card };
+/** One way of showing the video, from `start` to `end`. "full": the whole screen. "window": inside `box`. "none": it is not to be seen, only heard. */
+export type View = { start: number; end: number; kind: "full" | "window" | "none"; box: Box; scale: number;
+  /** Radius of the corners at the top and at the bottom. */
+  round: [number, number];
+  /** So many seconds it takes to get here from the view before. 0 is a hard cut. `slow`: it starts softly too. */
+  move: number; slow?: boolean;
+  /** A slow push during the view: the size at its start and at its end. */
+  drift: [number, number];
+  /** No zoom goes further than this, so that the face stays inside its window. */
+  most: number };
+/** The window on the screen, and the size and place of the video inside it. */
+export type Place = { box: Box; scale: number; x: number; y: number; round: [number, number] };
+/** At this height of a window stands the middle of the face. */
+const EYES = 0.47;
+
+function inView(v: View, p: PathPoint, zooming: number, t: number): Place {
+  const { box, round } = v, zoom = zooming * mix(...v.drift, clamp((t - v.start) / (v.end - v.start), 0, 1)) * (v.move ? 1 : 1 + 0.05 * Math.exp((v.start - t) / 0.07) * +(v.start > 0));
+  if (v.kind === "full") {
+    // Zoom towards the face, but never so far down that the chin reaches the captions.
+    const limit = CAPTION.top + p.shift - 14, still = zoom > 1.001 ? Math.min(limit, Math.max(p.y, (p.chin * zoom - limit) / (zoom - 1))) : p.y;
+    return { box, scale: zoom, x: p.x * (1 - zoom), y: still * (1 - zoom) - p.shift, round };
+  }
+  const s = v.scale * Math.min(zoom, v.most);
+  return { box, scale: s, x: clamp(box.w / 2 - s * p.x, box.w - s * W, 0), y: clamp(box.h * EYES - s * p.y, box.h - s * H, 0), round };
+}
+
+/** 0 to 1: lands softly and never goes too far. */
+export const glide = (t: number, seconds: number, slow = false) => { const k = t / seconds; return k <= 0 ? 0 : k >= 1.4 || (slow && k >= 1) ? 1 : slow ? k * k * (3 - 2 * k) : 1 - (1 + 7 * k) * Math.exp(-7 * k); };
+
+/** Where the video stands at a moment, also on the way from one view to the next. Null: it is not to be seen. */
+export function videoAt(o: { views: View[]; path: PathPoint[]; joins: number[]; zooms: Zoom[] }, t: number): Place | null {
+  const i = Math.max(0, o.views.findLastIndex((v) => v.start <= t + 1e-6)), v = o.views[i], before = o.views[i - 1];
+  if (v.kind === "none") return null;
+  const p = pathAt(o.path, t, o.joins), zoom = zoomAt(o.zooms, t), to = inView(v, p, zoom, t), k = before && before.kind !== "none" && v.move ? glide(t - v.start, v.move, v.slow) : 1;
+  if (k === 1) return to;
+  const from = inView(before, p, zoom, t), m = (a: number, b: number) => mix(a, b, k);
+  return { box: { x: m(from.box.x, to.box.x), y: m(from.box.y, to.box.y), w: m(from.box.w, to.box.w), h: m(from.box.h, to.box.h) },
+    scale: m(from.scale, to.scale), x: m(from.x, to.x), y: m(from.y, to.y), round: [m(from.round[0], to.round[0]), m(from.round[1], to.round[1])] };
+}
+
+/** The part of the face that is to be seen on the finished picture. */
+export function faceOnScreen(f: FacePoint, v: Place): Box {
+  const b = face(f), x = v.box.x + v.x + b.x * v.scale, y = v.box.y + v.y + b.y * v.scale, l = Math.max(x, v.box.x), t = Math.max(y, v.box.y);
+  return { x: l, y: t, w: Math.max(0, Math.min(x + b.w * v.scale, v.box.x + v.box.w) - l), h: Math.max(0, Math.min(y + b.h * v.scale, v.box.y + v.box.h) - t) };
+}
+
+type Size = { w: number; h: number };
+/** How large the face usually is. Somewhat above the middle, because people lean in while they speak. */
+export function usualFace(faces: FacePoint[]): Size {
+  const most = (v: number[]) => v.sort((a, b) => a - b)[Math.floor((v.length - 1) * 0.75)];
+  return faces.length ? { w: most(faces.map((f) => (f.w ?? 0.4) * W)), h: most(faces.map((f) => (f.h ?? 0.4) * H)) } : { w: 0.4 * W, h: 0.4 * H };
+}
+
+/**
+ * The largest window inside `area` that shows the whole face with air around it. A face that fills the picture makes the window narrower, it is never cut off.
+ * `whole`: for moments in which the product is held up: at least two thirds of what the camera saw. `closer`: a tighter picture, for a change of size at a cut.
+ */
+export function windowIn(area: Box, face: Size, how: "usual" | "whole" | "closer" = "usual"): Pick<View, "box" | "scale" | "most"> {
+  const all = Math.min(area.w / W, area.h / H), fill = Math.max(area.w / W, area.h / H), [aim, most] = how === "closer" ? [0.56, 0.93] : [0.42, 0.8];
+  const least = how === "whole" ? Math.max(all, area.h / H / 0.67) : 9;
+  const s = Math.max(all, Math.min(least, Math.min(Math.max(fill * (how === "closer" ? 1.14 : 1), Math.min(1, aim * area.h / face.h)), most * area.h / face.h, 0.92 * area.w / face.w)));
+  const w = Math.min(area.w, W * s), h = Math.min(area.h, H * s);
+  return { box: { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h }, scale: s, most: Math.max(1, Math.min(0.95 * h / face.h, w / face.w) / s) };
 }
 
 export type Zoom = { start: number; end: number; kind: "punch" | "slow"; hard: boolean };
@@ -116,18 +162,4 @@ export function zoomAt(zooms: Zoom[], t: number): number {
   const top = z.kind === "punch" ? 0.12 * smooth((t - z.start) / 0.22) + 0.02 * clamp((t - z.start) / 2, 0, 1)
     : 0.09 * clamp((t - z.start) / (z.end - z.start), 0, 1);
   return 1 + top * (t > z.end ? 1 - smooth((t - z.end) / 0.35) : 1);
-}
-
-/** Free room for graphics during a time: above the head or below the chin, whichever is larger. */
-export function freeZone(faces: FacePoint[], path: PathPoint[], joins: number[], zooms: Zoom[], from: number, to: number, bottom = CAPTION.top - 26): Box {
-  let top = 330, chin = 900;
-  const seen = faces.filter((f) => f.t >= from - 0.1 && f.t <= to + 0.1);
-  if (seen.length) { top = Infinity; chin = 0; }
-  for (const f of seen) {
-    const v = videoPlace(pathAt(path, f.t, joins), 0, zoomAt(zooms, f.t)), low = face(f);
-    top = Math.min(top, head(f).y * v.scale + v.y); chin = Math.max(chin, (low.y + low.h) * v.scale + v.y);
-  }
-  const above = { x: SAFE.left, y: SAFE.top, w: W - 2 * SAFE.left, h: Math.min(620, top - 16 - SAFE.top) };
-  const low = Math.max(chin + 12, SAFE.top), below = { x: 60, y: low, w: W - 60 - SAFE.right, h: bottom - low };
-  return above.h > below.h ? above : below;
 }

@@ -5,15 +5,26 @@ export const LIMITS = { videoBytes: 500 * 1024 * 1024, videoSeconds: 180, pictur
 
 const text = (max: number) => z.string().trim().max(max).default("");
 /** Exactly what the owner typed. Empty = hidden in the reel. The same limits are in the database. */
-export const Details = z.object({ businessName: text(80), phone: text(40), price: text(40), offer: text(80) });
+export const Details = z.object({ businessName: text(80), phone: text(40), address: text(120), price: text(40), offer: text(80) });
 export type Details = z.infer<typeof Details>;
 
-/** `ready: false` = shown as "coming soon". The other two templates are Phase 6. */
+/** The looks a reel can have. All three are drawn from the same plan, so changing the template of a finished reel costs nothing. */
 export const TEMPLATES = [
-  { id: "new_arrival", name: "New arrival", about: "Product, price and offer", ready: true },
-  { id: "offer", name: "Offer", about: "Bold price, strong colour", ready: false },
-  { id: "shop_intro", name: "Shop intro", about: "Calm, logo and address", ready: false },
+  { id: "new_arrival", name: "New arrival", about: "Clean and light, for a new product" },
+  { id: "offer", name: "Offer", about: "Price and offer large, fast cuts" },
+  { id: "shop_intro", name: "Shop intro", about: "Warm and calm, for your shop" },
 ] as const;
+export type Template = (typeof TEMPLATES)[number]["id"];
+export const TEMPLATE_IDS = TEMPLATES.map((t) => t.id) as [Template, ...Template[]];
+export const templateName = (id: string) => TEMPLATES.find((t) => t.id === id)?.name ?? "";
+/** What a template lives from, when the owner has left exactly that empty. A hint, never a reason to stop. */
+export function emptyFor(template: Template, d: Pick<Details, "businessName" | "phone" | "address" | "price" | "offer">): string {
+  const has = (...all: string[]) => all.some((t) => t.trim());
+  if (template === "offer" && !has(d.price, d.offer)) return "Offer shows price and offer very large, but both are empty.";
+  if (template === "shop_intro" && !has(d.businessName)) return "Shop intro starts with the name of your shop, but it is empty.";
+  if (template === "shop_intro" && !has(d.phone, d.address)) return "Shop intro ends with your address and phone, but both are empty.";
+  return "";
+}
 
 /** Every step with its usual time: `seconds`, and `each` more for every second of the video. Measured on the owner's Mac, see "How long it takes" in PROJECT.md. */
 export const STEPS = {
@@ -75,8 +86,8 @@ export const NOT_WATCHED = `${PLEASE_CHECK}the AI services were too busy to look
 export type Status = "uploading" | "queued" | "working" | "done" | "failed";
 /** One line of the table `reels`. */
 export type Reel = {
-  id: string; owner_id: string; business_id: string | null; business_name: string; phone: string; price: string; offer: string;
-  template: string; music_on: boolean;
+  id: string; owner_id: string; business_id: string | null; business_name: string; phone: string; address: string; price: string; offer: string;
+  template: Template; music_on: boolean;
   raw_key: string | null; logo_key: string | null; photo_keys: string[]; cut_key: string | null; before_key: string | null; reel_key: string | null; thumb_key: string | null;
   files_deleted_at: string | null; status: Status; job: "full" | "rerender"; step: Step | ""; progress: number; attempts: number; claim: string | null;
   submitted_at: string | null; finished_at: string | null; error: string; state: unknown; edit: unknown; texts: string[]; notes: string[]; music_credit: string;

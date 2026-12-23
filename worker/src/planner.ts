@@ -25,6 +25,8 @@ Never invent a fact, price, offer or claim.`;
 export type PlanInput = { words: Word[]; seconds: number; analysis: Analysis; brand: Brand; photos: number };
 
 export function planPrompt(i: PlanInput): string {
+  // The address is only for the end card. Leaving it out keeps the plans that were already paid for usable.
+  const { address: _, ...brand } = i.brand;
   return `The captions, word by word, with times in the finished video, which is ${i.seconds.toFixed(1)} seconds long before the end card. ${ABOUT_WORDS}
 ${listed(i.words)}
 
@@ -35,7 +37,7 @@ Free places for showcases and offer strips (a showcase may use any words inside 
 ${freePlaces({ ...i, productVisible: i.analysis.productVisible }).map((p) => `- words ${p.from} to ${p.to} (${p.start.toFixed(1)}-${p.end.toFixed(1)} s)`).join("\n") || "- none longer than 2.4 s"}
 
 Weak takes are numbered from 1 in the order of the list. Product photos: ${i.photos}.
-Brand fields typed by the owner: ${JSON.stringify(i.brand)}`;
+Brand fields typed by the owner: ${JSON.stringify(brand)}`;
 }
 
 /** Ask for a plan. A small slip is mended by our own code (`mend`, null = not possible). Only a useless answer is asked for once more, with the reasons. */

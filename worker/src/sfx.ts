@@ -1,7 +1,8 @@
 // Small sound effects, calculated here from scratch. No recordings, so no licence is needed.
 import { RATE } from "./ffmpeg.ts";
-import { END_AT } from "./layout.ts";
-import type { Timeline } from "./timeline.ts";
+import type { Brand } from "../../shared/plan.ts";
+import type { Template } from "../../shared/reels.ts";
+import { END, type Staging } from "./views.ts";
 
 export type Effect = "whoosh" | "pop" | "ding" | "tick";
 export type Cue = { t: number; effect: Effect; volume?: number };
@@ -36,26 +37,31 @@ function make(effect: Effect): Float32Array {
   return x;
 }
 
-/** Which sound belongs to which movement. `price` and `offer` say whether these fields are filled. */
-export function cuesFor(t: Timeline, speechEnd: number, has: { price: boolean; offer: boolean }): Cue[] {
-  const out: Cue[] = [];
-  if (t.hook) out.push({ t: 0.04, effect: "whoosh", volume: 0.7 }, { t: 0.3, effect: "pop" });
-  for (const c of t.showcases) {
-    out.push({ t: c.start - 0.08, effect: "whoosh" }, { t: c.end - 0.3, effect: "whoosh", volume: 0.6 });
-    if (has.price) out.push({ t: c.price, effect: "pop" });
-    if (has.offer) out.push({ t: c.offer, effect: "ding" });
+/** Which sound belongs to which movement. Every template has its own feel. An empty price or offer makes no sound. */
+export function cuesFor(template: Template, { views, acts, zooms }: Staging, speechEnd: number, brand: Pick<Brand, "price" | "offer">): Cue[] {
+  const out: Cue[] = [], end = END[template], cue = (t: number, effect: Effect, volume = 1) => out.push({ t: Math.max(0, t), effect, volume });
+  if (template === "shop_intro") {
+    // Calm: a soft breath when the picture moves, and one bell with the name of the shop.
+    for (const v of views.slice(1)) cue(v.start, "whoosh", 0.4);
+    cue(speechEnd, "whoosh", 0.5); cue(speechEnd + end.logo, "ding", 0.7);
+    return out;
   }
-  for (const c of t.strips) {
-    if (has.price && c.show !== "offer") out.push({ t: c.start, effect: "pop" });
-    if (has.offer && c.show !== "price") out.push({ t: c.start + (c.show === "both" ? 0.3 : 0), effect: "ding" });
+  const quick = template === "offer";
+  for (const v of views.slice(1)) if (quick) cue(v.start, "tick"); else cue(v.start - 0.05, "whoosh", 0.7);
+  for (const a of acts) {
+    if (a.kind === "title") { cue(0.04, "whoosh", 0.7); cue(0.3, "pop"); }
+    if (a.kind === "words") cue(a.start, "pop", 0.8);
+    if (a.kind === "deal") {
+      if (a.price !== null) cue(a.price, "pop");
+      if (a.offer !== null) cue(a.offer, quick ? "pop" : "ding", quick ? 0.6 : 1);
+    }
   }
-  for (const c of t.heroes) out.push({ t: c.start, effect: "pop", volume: 0.8 });
-  for (const z of t.zooms) if (z.kind === "punch") out.push({ t: z.start, effect: "tick", volume: 0.8 });
-  out.push({ t: speechEnd - 0.05, effect: "whoosh" });
-  if (has.price) out.push({ t: speechEnd + END_AT.price, effect: "pop" });
-  if (has.offer) out.push({ t: speechEnd + END_AT.offer, effect: "pop" });
-  out.push({ t: speechEnd + END_AT.call, effect: "ding" });
-  return out.map((c) => ({ ...c, t: Math.max(0, c.t) }));
+  for (const z of zooms) if (z.kind === "punch" && views.some((v) => v.kind === "full" && z.start >= v.start && z.start < v.end)) cue(z.start, "tick", 0.8);
+  cue(speechEnd - 0.05, "whoosh");
+  if (brand.price) cue(speechEnd + end.price, "pop");
+  if (brand.offer) cue(speechEnd + end.offer, "pop");
+  cue(speechEnd + end.call, "ding");
+  return out;
 }
 
 /** All effects of a reel in one mono track. */
