@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status on 2026-12-23: Phases 0 to 5 are finished. Phase 6 (three templates and polish) is built and online, and the owner now tries it on the phone.** Reels are made from the phone on the live site, in the browser on this Mac, or from the command line. The videos are always made on this Mac. The captions are in English only. The owner's phone test passed on 2026-12-23. Two real reels were made from the phone so far.
+**Status on 2026-12-23: all six phases are finished, and the app is online with three templates.** Reels are made from the phone on the live site, in the browser on this Mac, or from the command line. The videos are always made on this Mac. The captions are in English only. The owner checked Phase 5 and Phase 6 on 2026-12-23. Two real reels were made from the phone so far.
 
 ## Start here
 
@@ -490,7 +490,7 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 | First clip from the phone (English and Hindi), with English captions. Google was busy, so nobody watched the video | 22 s | Rs 0.39 | - | Rs 3.59 | **Rs 3.97** |
 | First real reel through the live site (Hindi and English). Google was busy, so nobody watched the video | 33 s | Rs 0.64 | - | Rs 5.21 (captions 1.65, two tries for the plan) | **Rs 5.85** |
 | The same clip on 2026-12-23, with Claude looking at 31 still pictures instead of Google | 33 s | Rs 0.64 | - | Rs 6.55 (captions 1.65, pictures 2.79, plan 2.12) | **Rs 7.19** |
-| Second real reel through the live site, on the evening of 2026-12-23. Google was busy, Claude looked at 26 still pictures | 26 s | Rs 0.46 | - | Rs 7.13 (captions 1.65, pictures 2.71, plan 2.77) | **Rs 7.59** |
+| Second real reel through the live site, on the evening of 2026-12-23. Google was busy, Claude looked at 26 still pictures | 26 s | Rs 0.46, paid in an earlier test of this clip | - | Rs 7.13 (captions 1.65, pictures 2.71, plan 2.77) | **Rs 7.59** |
 
 - The first three reels are from before the captions were in English only. Gemini had two questions then, now it has one (about Rs 1.40), and Claude writes the captions (about Rs 1.50 for 20 to 25 seconds).
 - Expect about Rs 5 to 8 for a 30 second clip. A re-render costs nothing.
@@ -803,8 +803,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 6 (now):** the owner tries the three styles on the phone: one new reel, then the same reel in the other two styles, which is free. After that the last corrections.
-2. Before the app is used for clients: Vercel Pro, and the decision whether the repository on GitHub becomes private (both above).
+All planned phases are finished. Before the app is used for clients: Vercel Pro, and the decision whether the repository on GitHub becomes private (both above).
 
 ### Phases
 
@@ -816,7 +815,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | 3 (built, owner to approve the reel) | Gemini, Claude plan, photos, logo, music, one template | The reel is postable |
 | 4 (built) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
 | 5 (finished) | Vercel and phone testing on mobile data | Works from the phone away from home. Passed on 2026-12-23 |
-| 6 (built, owner to try it) | Other two templates, polish | Ready to show a client |
+| 6 (finished) | Other two templates, polish | Ready to show a client. Checked by the owner on 2026-12-23 |
 
 ### Later (not in the MVP)
 
@@ -843,3 +842,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | One-page client demo checklist: what to do the day before, before leaving, in the shop, while filming and while the reel is made, and what helps when something goes wrong. No program code changed | Owner request, Phase 6 | `PROJECT.md` |
 | 2026-12-23 | **A correction right after a new reel starts at once.** Before, the worker first stored the cut video online (98 MB for the 33 second clip, 112 s on a slow connection) and only then took the next job. Now that happens in the background, one part at a time, and gives way whenever a reel needs the connection. When the worker is stopped in the middle, it is sent after the next start, and Ctrl+C no longer waits for it. The folder of a reel on the Mac is never deleted before its cut video is online. When the owner deletes a reel meanwhile, its cut video goes too | Found while measuring the speed for Phase 6 | `worker/src/worker.ts`, `shared/storage.ts`, `shared/test/shared.test.ts`, `PROJECT.md` |
 | 2026-12-23 | **Phase 6, part 3: three templates.** "New arrival" improved, "Offer" and "Shop intro" new, clearly different in layout, movement, pace, letters and end card. Graphics stand beside the video and never on the face. In the app: a style is chosen from small pictures, and can be changed on a finished reel for free. An address for each business and reel, shown on the end card. Two more texts on the sheet before a reel (address, style) and a hint when "Offer" has nothing to show. What stands there at the last word stays until the end card covers it. `--template` for the command line, `npm run previews`. The owner saw pictures and draft videos of all three first, and then said to put them online. New database file `0002_templates.sql`, which runs before this version goes online. The old animated parts (hook title, price tag, offer badge, end card) are gone | Owner request, Phase 6 | `worker/src/views.ts`, `colors.ts` (new), `layout.ts`, `render-reel.ts`, `assets.ts`, `timeline.ts`, `planner.ts`, `sfx.ts`, `reel.ts`, `job.ts`, `worker.ts`, `worker/remotion/`, `worker/previews/` (new), `worker/test/`, `shared/plan.ts`, `shared/reels.ts`, `shared/test/`, `supabase/migrations/0002_templates.sql` (new), `supabase/test/`, `web/components/templates.tsx` (new), `web/public/templates/` (new), `web/app/(app)/`, `web/app/api/`, `web/lib/`, `scripts/check.ts`, `package.json`, `package-lock.json`, `PROJECT.md` |
+| 2026-12-23 | **Phase 6 finished.** The owner checked the new version. A finished reel was changed to "Offer" on the live site: ready after 39 s of work, no new AI question, Rs 0. No program code changed | The owner confirmed it | `PROJECT.md` |
