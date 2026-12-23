@@ -4,7 +4,7 @@ import { Plain } from "./plain.ts";
 
 export type Part =
   | { type: "text"; text: string }
-  | { type: "audio" | "image" | "video"; data: string; mime_type: string; resolution?: "low" | "medium" | "high"; processing?: object };
+  | { type: "image" | "video"; data: string; mime_type: string; resolution?: "low" | "medium" | "high"; processing?: object };
 /** `seconds` and `note` (why another model was asked first) are missing in answers saved before 2026-12-22. */
 export type Usage = { service: string; what: string; inputTokens: number; outputTokens: number; costUsd: number; seconds?: number; note?: string };
 
@@ -15,6 +15,9 @@ const LONGEST = 300;
 const REST_MS = 10 * 60_000;
 /** Models that were busy, and when. They are left alone for 10 minutes. */
 export const busyAt = new Map<string, number>();
+
+/** No model of Google had room for the question. */
+export class TooBusy extends Plain {}
 
 /** This model gave no answer, but another one may. Everything else that goes wrong stops the work. */
 class NoAnswer extends Error { billed = false; }
@@ -109,5 +112,5 @@ export async function askGemini<T>(o: {
     if (!parsed.success) throw unusable(`had the wrong form: ${z.prettifyError(parsed.error)}`);
     return { value: parsed.data, usage };
   }
-  throw new Plain(`Google's Gemini is too busy right now. Answers that were already paid for are remembered. Try again in a few minutes.\nGemini could not answer "${o.what}":\n- ${reasons.join("\n- ")}`, { again: !billed });
+  throw new TooBusy(`Google's Gemini is too busy right now. Answers that were already paid for are remembered. Try again in a few minutes.\nGemini could not answer "${o.what}":\n- ${reasons.join("\n- ")}`, { again: !billed });
 }

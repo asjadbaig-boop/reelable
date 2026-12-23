@@ -52,10 +52,22 @@ test("a new line starts where the speaker paused, even when the pause was cut ou
   assert.deepEqual(makePages(r).map((p) => p.words.length), [1, 2]);
 });
 test("lines break at pauses, sentence ends, and length, and never overlap", () => {
-  const p = makePages([w("ek", 0, .3), w("do", .3, .6), w("teen.", .6, .9), w("chaar", .9, 1.2), w("paanch", 2.5, 3),
-    w("bahutbahutlamba", 3, 3.5), w("shabd", 3.5, 4)]);
+  const p = makePages([w("ek", 0, .3), w("do", .3, .6), w("teen.", .6, .9), w("chaar", .9, 1.2), w("paanch", 2.5, 3.2),
+    w("bahutbahutlamba", 3.2, 4), w("shabd", 4, 4.6)]);
   assert.deepEqual(p.map((x) => x.words.map((y) => y.text).join(" ")), ["ek do teen.", "chaar", "paanch", "bahutbahutlamba", "shabd"]);
   p.forEach((x, i) => { if (i) assert.ok(x.start >= p[i - 1].end); });
+});
+test("a line never runs from one phrase into the next, and no short word is left alone", () => {
+  const say = (texts: string, phrase: number, at: number, each = 0.4) => texts.split(" ").map((t, i) => ({ ...w(t, at + i * each, at + (i + 1) * each), phrase }));
+  const lines = (words: Word[]) => makePages(words).map((p) => p.words.map((x) => x.text).join(" "));
+  assert.deepEqual(lines([...say("Hi guys", 1, 0), ...say("this is my product", 2, 0.8)]), ["Hi guys", "this is my product"]);
+  assert.deepEqual(lines(say("which has just been launched", 1, 0)), ["which has just", "been launched"]);
+  assert.deepEqual(lines(say("we will share our details below", 1, 0)), ["we will share", "our details below"]);
+  // A small word goes with the word after it.
+  assert.deepEqual(lines(say("features and everything", 1, 0)), ["features", "and everything"]);
+  assert.deepEqual(lines(say("This is a test video that I am doing", 1, 0)), ["This is", "a test video", "that I am doing"]);
+  // Said very fast: one longer line instead of two that only flash up.
+  assert.deepEqual(lines(say("They will all be added", 1, 0)), ["They will", "all be added"]); assert.deepEqual(lines(say("They will all be added", 1, 0, 0.11)), ["They will all be added"]);
 });
 test("Hindi and Odia letters with signs count as one", () => {
   assert.equal(visibleLength("नमस्ते") <= 4, true);

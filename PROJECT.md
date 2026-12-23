@@ -1,6 +1,6 @@
 # AI Reel Maker
 
-**Status on 2026-12-23: Phases 0 to 4 are built, and the code is ready for Phase 5 (online with Vercel).** Reels are made in a web app in the browser, or from the command line. The web app can run on Vercel or on this Mac. The videos are always made on this Mac. Still open in Phase 5: the owner's steps in section 8, "Put the web app online", and the phone test there. Phase 6 starts only after the owner says "go ahead".
+**Status on 2026-12-23: Phases 0 to 4 are built, and the web app is online (Phase 5).** Reels are made from the phone on the live site, in the browser on this Mac, or from the command line. The videos are always made on this Mac. The captions are in English only. Still open in Phase 5: the phone test in section 8, with one real reel. Phase 6 starts only after the owner says that this test passed.
 
 ## Start here
 
@@ -19,16 +19,16 @@
 
 Use only one of the two commands at a time, because both take reels from the same queue.
 
-A real reel costs about Rs 6 to 9. To try everything for free, write `MOCK_AI=true` in front: `MOCK_AI=true npm run worker`. The captions are then sample words.
+A real reel costs about Rs 5 to 8. To try everything for free, write `MOCK_AI=true` in front: `MOCK_AI=true npm run worker`. The AI does not listen then, so the captions are only sample text ("Sample caption only"), never what was really said. The page of the reel says so.
 
 **Make a reel from the command line**
 
 1. Put the raw video in `/test-clips`. Use the original phone file, not one sent through WhatsApp.
 2. Put the shop's files in `/test-assets` (see the table below).
 3. Check that `.env.local` has the three AI keys and that `MOCK_AI` is not `true`.
-4. Run, for a Hindi speaker (leave out `--language hindi` for an Odia speaker):
+4. Run:
    ```
-   npm run reel -- "test-clips/my video.mp4" --name shop1 --language hindi --photo my-photo
+   npm run reel -- "test-clips/my video.mp4" --name shop1 --photo my-photo
    ```
 5. Watch `/out/shop1/reel.mp4`. Correct words in `/out/shop1/words.txt`, then run `npm run rerender -- shop1`. That is free.
 
@@ -56,7 +56,7 @@ The videos, `/test-assets`, `/worker/assets/music`, `/out` and `.env.local` exis
 
 ## 1. What it is and who it is for
 
-A mobile-first web app. A shop owner (first target: cloth sellers in India) supplies a raw phone video of themselves talking, a few product photos, a logo and a business name. The app returns a finished 9:16 reel (1080x1920 MP4) with pauses removed, captions, text graphics, photos, logo, music and an end card.
+A mobile-first web app. A shop owner (first target: cloth sellers in India) supplies a raw phone video of themselves talking, a few product photos, a logo and a business name. The app returns a finished 9:16 reel (1080x1920 MP4) with pauses removed, English captions, text graphics, photos, logo, music and an end card.
 
 For the MVP the app's owner is the only user. They visit clients, upload from their phone and show the result.
 
@@ -123,13 +123,13 @@ One repository using npm workspaces. One `.env.local` in the root is used by eve
 | --- | --- |
 | `/login` | Email and password. No sign-up. Every other page needs the login |
 | `/` | All reels with picture and status, "New reel", editor online/offline, how many reels were made today |
-| `/new` | Video (MP4 or MOV, up to 3 minutes and 500 MB), business, up to 6 product photos (also HEIC), price, offer, main language, template, music. Shows the upload of each file. "Make my reel" can be pressed before the uploads are finished |
+| `/new` | Video (MP4 or MOV, up to 3 minutes and 500 MB), business, up to 6 product photos (also HEIC), price, offer, template, music. Shows the upload of each file. "Make my reel" can be pressed before the uploads are finished |
 | `/reels/[id]` | Live progress. Then Before/After player, Share, Download, notes, music credit, corrections and the AI cost. When it stopped: the reason in plain words, and Retry |
-| `/businesses` | Name, logo, phone and main language, saved once and used in every reel |
+| `/businesses` | Name, logo and phone, saved once and used in every reel |
 
 Designed for a phone first and checked from 320 to 1280 px wide. Light theme, one accent colour, Poppins for headings.
 
-**Corrections** on the reel page: tap a word to change it, empty it to hide it. Doubtful words are marked with the reason. The play button next to a line plays only that line. Price, offer, business name and phone can be changed too. Nothing is translated or corrected by itself. A word can have up to 60 letters.
+**Corrections** on the reel page: tap a word to change it, empty it to hide it. The captions are in English. Doubtful places are marked with the reason and with what was heard. The play button next to a line plays only that line. Price, offer, business name and phone can be changed too. What you type is used as it is. A word can have up to 60 letters.
 
 ## 5. Database
 
@@ -137,7 +137,7 @@ Designed for a phone first and checked from 320 to 1280 px wide. Light theme, on
 
 | Table | Holds |
 | --- | --- |
-| `businesses` | Name, phone, logo, main language |
+| `businesses` | Name, phone, logo |
 | `reels` | Details as typed, names of the files in R2, place in the queue, result, words and plan for corrections |
 | `cost_logs` | One line for each paid AI answer. Stays when a reel is deleted |
 | `worker_status` | When the worker was last heard from. "Editor online" = in the last 45 seconds |
@@ -147,12 +147,14 @@ A user can only open an empty reel. Everything after that goes through three fun
 
 Statuses: `uploading`, `queued`, `working`, `done`, `failed`.
 
+Both `businesses` and `reels` have a column `language` from before the captions were in English only. Nobody reads it any more.
+
 **The queue**
 
 - `claim_reel` gives the oldest waiting reel to one worker (`FOR UPDATE SKIP LOCKED`), so no reel is made twice at the same time. One worker makes one reel after the other.
 - The worker reports every 2 seconds while it works. When it is silent for 2 minutes, the reel is given out again. At most 3 tries.
 - Each claim has a new secret number. A worker that has lost its claim stops and cannot change the reel any more.
-- A busy AI service is tried again after 3 minutes and a crash after 20 seconds, but never by itself when the useless answer was already paid for. Everything else stops at once and says why.
+- A busy AI service is tried again after 3 minutes (on that second try the reel is finished even when Google is still busy, see "When Gemini is busy") and a crash after 20 seconds, but never by itself when the useless answer was already paid for. Everything else stops at once and says why.
 - A reel that takes more than 30 minutes is stopped. Ctrl+C, or closing the window, gives the reel back to the queue, which does not count as a try.
 
 **Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts.
@@ -165,17 +167,16 @@ This is what `npm run reel` and the web app do, in order. "Paid" steps use an ou
 | --- | --- | --- |
 | 1. Prepare | Turn upright, 30 fps, normal colours, take out the sound | FFmpeg |
 | 2. Find speech | Voice detector and measured room noise | Silero (local) |
-| 3. Words | Every word with its time, from the original sound | **Sarvam** (paid) |
-| 4. Languages | Language and letters of each word | **Gemini** (paid) |
-| 5. Second hearing | Each phrase again; only marks doubtful words `CHECK` | **Sarvam** (paid) |
-| 6. Watch | Weak takes, times when the product is visible, warnings | **Gemini** (paid) |
-| 7. Plan | Which graphics on which words. Checked by code, one retry | **Claude** (paid) |
-| 8. Cut | Pauses, "hmm", weak takes and remarks after the end go, in one pass. Noise reduction, volume, 9:16 | FFmpeg |
-| 9. Faces and colour | Where the face is; light colour correction from the skin | YuNet (local), FFmpeg |
-| 10. Draw | 1080x1920, 30 fps, with captions and graphics | Remotion |
-| 11. Sound | Voice, quiet music, sound effects | FFmpeg and own code |
+| 3. Words | Every spoken word with its time, in any language, from the original sound. At the same time a second hearing, which Sarvam translates into English by itself | **Sarvam** (paid) |
+| 4. English captions | Writes the English for each phrase from these two. Marks doubtful places `CHECK` | **Claude** (paid) |
+| 5. Watch | Weak takes, times when the product is visible, warnings | **Gemini** (paid) |
+| 6. Plan | Which graphics on which words. Checked by code, one retry | **Claude** (paid) |
+| 7. Cut | Pauses, "hmm", weak takes and remarks after the end go, in one pass. Noise reduction, volume, 9:16 | FFmpeg |
+| 8. Faces and colour | Where the face is; light colour correction from the skin | YuNet (local), FFmpeg |
+| 9. Draw | 1080x1920, 30 fps, with captions and graphics | Remotion |
+| 10. Sound | Voice, quiet music, sound effects | FFmpeg and own code |
 
-Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying. Gemini has one backup model, see "When Gemini is busy".
+Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying. Only step 5 has a backup model and can be left out, see "When Gemini is busy".
 
 ### Reels from the web app (Phase 4)
 
@@ -239,43 +240,39 @@ Volume: one steady change to -16 LUFS plus a peak limiter.
 
 The JSON file holds times in seconds of the original video.
 
-### Captions (Phase 2)
+### English captions (standing rule)
 
-`npm run captions -- "test-clips/<file>"` makes a simple video with captions only: no graphics, music, Gemini or Claude. For a finished reel use `npm run reel`.
+**The captions are in English only. What was said in English appears word for word. Hindi, Odia or any other language appears as a faithful, plain English translation. There is no choice of language.**
+
+The owner decided this on 2026-12-23 for version 1. Before, each word appeared in the language it was spoken in, which was cluttered and hard to check.
+
+How it is done:
+
+1. **Sarvam** listens twice and finds out the language by itself. The first hearing gives the words as they were spoken, with their times (`verbatim`, also every "hmm"). The second one is Sarvam's own English translation (`translate`), without times.
+2. **Claude** gets the numbered words and that translation. It makes short phrases of at most 8 English words and writes the English for each. It may add nothing, leave nothing out and use no stronger word than the speaker. The translation of Sarvam only helps to notice a word that was heard wrong. It is not copied, because its wording is loose.
+3. Our code checks the answer: every spoken word must belong to exactly one phrase. A small gap is closed and marked. When more than a tenth is missing, the answer is refused.
+4. Our code gives each English word its time. Where English was spoken, each word has its own time. In a translation the words come in another order, so the time of the phrase is shared among them, and only its start and end are exact.
+5. The video is cut by the spoken words, and the English is placed after that. So no caption can fall into a pause that is gone, and only whole phrases can be cut out as a weak take.
+
+A phrase is marked `CHECK` when Claude is less than 85% sure. The mark says why, and what was heard, in English letters.
 
 | File | Job |
 | --- | --- |
-| `sarvam.ts` | Sends speech in parts under 28 s, tries again when Sarvam is busy, sample words for `MOCK_AI=true` |
-| `listen.ts` | Remembers each transcript in `/out/cache`, so the same clip is never paid for twice |
+| `sarvam.ts` | Both hearings. Sends speech in parts under 28 s, tries again when Sarvam is busy, sample words for `MOCK_AI=true` |
+| `listen.ts` | Remembers each hearing in `/out/cache`, so the same clip is never paid for twice |
 | `transcript.ts` | Missing word times, protecting words, removing fillers, moving times |
-| `/shared/pages.ts` | Groups words into short lines: up to 4 words or 20 letters, new line at sentence ends and at pauses, also pauses that were cut out |
-| `captions.ts` and `/worker/remotion` | Draws the video; the sound is copied unchanged |
-| `sarvam-test.ts` | `npm run sarvam-test`: compares 3 language settings in both scripts on one clip |
-
-In this command only, letters are chosen with `--script`: `english` (default), `native` (own script, but English words stay in English letters and numbers become digits such as ₹50), or `exact` (own script, word for word, numbers as spoken). For the first clip, which mixes Odia and Hindi, use `--language odia --script exact`. The Hindi setting rewrote Odia speech as Hindi, so do not use it for Odia speakers.
+| `captions.ts` | The question for the English, checking the answer, the time of each English word, and `words.txt` |
+| `/shared/pages.ts` | Groups words into short lines of up to 4 words or 20 letters, as even as possible, and does not end a line in a small word such as "and" or "the". What is said very fast gets one longer line instead of two that only flash up. A new line starts with each phrase, at sentence ends and at pauses, also pauses that were cut out |
 
 Each caption is one line, 400 px from the bottom, with smaller letters when the line is long. Instagram publishes no exact margins for normal Reels, so check on a phone.
 
-Fillers ("hmm", "umm") never appear in captions, and are cut from the video only when there is space on both sides. Files made with sample words have `MOCK` in their name.
-
-### Caption language rule (standing rule)
-
-**Each word appears in the language it was spoken in: Odia in Odia script, Hindi in Devanagari, English in English letters. Never translate or swap scripts, even within one sentence.**
-
-No single Sarvam setting does this, so three answers are combined (`language.ts`):
-
-1. Sarvam `verbatim` gives the words and their times. The setting is the speaker's main language (`--language`).
-2. Gemini listens to the sound with that list and gives each word's language and its own letters. It cannot add, drop or move words.
-3. Sarvam `codemix` hears each phrase again with automatic language. This never changes a word. It only marks words where the two hearings disagree as `CHECK`.
-
-What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in English letters but turns "fifty rupees" into "₹50"; the Hindi setting translates Odia into Hindi; phrase by phrase finds the language of a phrase, not of a word. Gemini, listening without seeing Sarvam's words, heard almost the same sentence.
+Fillers ("hmm", "umm") never appear in captions, and are cut from the video only when there is space on both sides. Files made with sample words on the command line have `MOCK` in their name.
 
 ### The reel (Phase 3)
 
 `npm run reel -- "test-clips/<file>" [options]` makes a folder `/out/<name>`. Options:
 
 - `--name x`, `--assets folder`
-- `--language hindi` or `odia` (default): the main language of the speaker. Other languages in the sentence still get their own letters
 - `--photo <file name>`: use only this product photo (can be repeated)
 - `--stills`: draw only pictures of the key moments, into `/out/<name>/stills`. Also works with `rerender`
 - `--words-only`: stop after the words and show them with the cost
@@ -284,7 +281,7 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | File | What it is |
 | --- | --- |
 | `reel.mp4` | The finished reel |
-| `words.txt` | Every word with its language. Correct the text, then re-render |
+| `words.txt` | The English captions, word by word, with an empty line between two phrases. Correct the text, then re-render |
 | `edit.json` | The plan, colour, music, sound effects. Can be changed by hand, then re-render |
 | `stills/` | Pictures of the key moments, made with `--stills` |
 | `before-after.jpg` | Colour: top row before, bottom row after |
@@ -298,8 +295,9 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 | Code | Job |
 | --- | --- |
 | `reel.ts` | Runs the steps in order |
-| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, waiting limit, backup model) and the video question. Small copies are sent |
-| `planner.ts`, `/shared/plan.ts` | Claude's rules, one retry with the reasons, Zod forms |
+| `claude.ts` | Claude connection, for the captions and for the plan |
+| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, waiting limit, backup model) and the video question. Small copies are sent. Also what the plan is made from when nobody could watch the video |
+| `planner.ts`, `/shared/plan.ts` | Claude's rules for the edit, one retry with the reasons, Zod forms |
 | `timeline.ts` | Word numbers to times; refuses plans that break the rules |
 | `layout.ts` | Places on the screen, safe area, keeping the face free |
 | `cutout.ts` | Takes a plain background off the product photo and logo, on this computer. Not clean: the photo is shown on a card |
@@ -311,7 +309,12 @@ What was tried on the first clip (2026-12-22): `codemix` + Odia keeps English in
 
 **Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
 
-**When Gemini is busy.** The main model has 20 seconds to start answering. When it is busy (error 429 or 5xx), silent, or loses the connection, the backup model is asked once. The main model is then left alone for 10 minutes, so the next questions of the same run go straight to the backup. No model gets the same question twice. When the backup fails too, the program stops and says why.
+**When Gemini is busy.** Gemini has only one job: to watch the video. The captions never wait for it. The main model has 20 seconds to start answering. When it is busy (error 429 or 5xx), silent, or loses the connection, the backup model is asked once. No model gets the same question twice. When the backup is busy too:
+
+- **Web app:** the page says so, and the reel is tried again after 3 minutes. When both models are still busy then, the reel is finished without this check. The page shows a note that is open from the start: a sentence that was said twice is still in the reel twice, and a graphic may cover something that is held up.
+- **Command line:** the program stops and explains. The answers that were paid for are remembered.
+
+More about the waiting:
 
 - Answers arrive in pieces. The clock measures silence, not the whole answer: even after its first piece, an answer takes about 20 seconds to arrive, and longer for a longer video. A model that is working is left alone, for up to 5 minutes. A main model that goes silent for 20 seconds in the middle is stopped too.
 - The backup may be silent for up to 3 minutes, because there is no third model to ask and waiting is not billed.
@@ -358,27 +361,27 @@ Colours come from the logo (`theme.ts`). Movements are in `motion.ts`. Plans wit
 
 ### Templates
 
-`new_arrival` is **built** (see the parts above). Planned for Phase 6: `offer` (bold price badge, strong colour, quick zooms) and `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and one font: Poppins for English and Hindi, Noto Sans Oriya for Odia. Music is lowered under speech; an empty music folder means no music.
+`new_arrival` is **built** (see the parts above). Planned for Phase 6: `offer` (bold price badge, strong colour, quick zooms) and `shop_intro` (calm, logo and address). All share word-by-word captions, corner logo, photos, end card, Instagram safe area, and one font: Poppins. Hindi and Odia letters still work for what the owner types, such as an offer or a name, and in reels made before 2026-12-23 (Odia in Noto Sans Oriya). Music is lowered under speech; an empty music folder means no music.
 
 ## 7. Outside services
 
 Checked on 2026-12-22. Prices change, so check again before relying on them.
 
-All are in use. Vercel starts with the steps in section 8.
+All are in use.
 
 | Service | Use | Why | Price seen |
 | --- | --- | --- | --- |
-| Sarvam `saaras:v4` | Speech to text, and the second hearing | Hindi, Odia and mixed speech, word times, Latin or native script | Rs 0.49/min + GST |
-| Gemini `gemini-3.8-flash` | Language of each word, and watching the video | Accepts sound and video directly | Per 1M tokens: $0.75 in / $3.75 out until 2026-12-31, then $1.50 / $7.50 |
-| Gemini `gemini-3.6-flash` | Backup when 3.8 is busy or silent | Same questions, same price | Same as 3.8 |
-| Claude `claude-sonnet-5-6` | Edit plan | Follows a strict JSON format | Per 1M tokens: $2 in / $10 out |
+| Sarvam `saaras:v4` | Speech to text: the spoken words with their times, and a second hearing in English | Hindi, Odia, English and mixed speech, word times | Rs 0.49/min + GST for each hearing |
+| Gemini `gemini-3.8-flash` | Watching the video | Accepts video directly | Per 1M tokens: $0.75 in / $3.75 out until 2026-12-31, then $1.50 / $7.50 |
+| Gemini `gemini-3.6-flash` | Backup when 3.8 is busy or silent | Same question, same price | Same as 3.8 |
+| Claude `claude-sonnet-5-6` | English captions and edit plan | Good English from Hindi and Odia, follows a strict JSON format, answered every time so far | Per 1M tokens: $2 in / $10 out |
 | Claude `claude-haiku-5-5` | Cheaper option | Same API | Per 1M tokens: $0.10 in / $0.50 out |
 | Remotion | Render | Video made with React, runs locally | Free for individuals and companies up to 3 employees |
 | Supabase | Login, database | Free plan is enough | Free; pauses after 1 week of inactivity |
 | Cloudflare R2 | Files | No download charges, no 50 MB limit | 10 GB free |
 | Vercel | Hosts `/web` | Simple Next.js hosting | Hobby is free, but not for business; Pro is $20/month |
 
-Odia's Sarvam language code is `od-IN`. Automatic detection is `unknown`.
+Sarvam's `translate` mode gives no times for the words (Sarvam's page "Word-level timestamps", read on 2026-12-23). So it cannot replace step 4 and is only the second hearing.
 
 ### What a reel costs
 
@@ -389,10 +392,13 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 | First clip (Odia) | about 25 s | Rs 0.43 | Rs 2.68 | Rs 2.50 | **Rs 5.61** |
 | Second clip (Hindi) | 33 s | Rs 0.63 | Rs 3.92 | Rs 3.88 (two tries) | **Rs 8.42** |
 | Second clip again, made in the web app | 33 s | Rs 0.63 | Rs 4.05 | Rs 4.03 (two tries) | **Rs 8.70** |
+| First clip from the phone (English and Hindi), with English captions. Google was busy, so nobody watched the video | 22 s | Rs 0.39 | - | Rs 3.59 | **Rs 3.97** |
 
-- Expect about Rs 6 to 9 for a 30 second clip. A re-render costs nothing.
-- Claude costs about Rs 2 to 2.50 per try, and gets a second try when its first plan breaks a rule.
-- Gemini's price doubles on 2027-01-01, which adds about Rs 3 to 4 per reel.
+- The first three reels are from before the captions were in English only. Gemini had two questions then, now it has one (about Rs 1.40), and Claude writes the captions (about Rs 1.50 for 20 to 25 seconds).
+- Expect about Rs 5 to 8 for a 30 second clip. A re-render costs nothing.
+- An edit plan costs about Rs 2, and gets a second try when the first one breaks a rule.
+- A longer video costs more: about Rs 25 to 30 for 3 minutes of speech (estimated, not measured).
+- Gemini's price doubles on 2027-01-01, which adds about Rs 1.50 per reel.
 
 ### How long it takes
 
@@ -404,11 +410,10 @@ Measured on this Mac on 2026-12-22 with the second clip (33 s), old and new prog
 | Re-render after changing colours, or the first one of an older reel | 47 s | 44 s |
 | New reel, without waiting for Sarvam, Gemini and Claude | 70 s | **63 s** |
 | Pictures of the key moments (`--stills`) | 19 s | 10 s |
-| Gemini, language of each word, on a very busy day | 131 s | 80 s |
 
-- Gemini: both times the main model refused and the backup answered. Before, the refusal alone could take up to a minute; now it can cost 20 seconds at most (2 seconds in this test). The backup then waited 58 seconds in Google's own queue and needed 21 seconds for the answer. Our program cannot shorten that queue. A quiet day has not been measured yet.
-- Sarvam takes about 5 s and Claude about 10 s per plan.
-- A whole new reel on a very busy day: about 4.5 minutes before, about 3.5 now (added up from the parts above, not measured in one go).
+- The English captions take Claude about 8 s, the edit plan about 10 s per try. Sarvam's two hearings run at the same time and take about 5 s.
+- Gemini's look at the video takes about 20 to 35 s when it answers. When the main model is busy, at most 20 seconds are lost. The backup once waited 58 seconds in Google's own queue. Our program cannot shorten that queue.
+- Measured on 2026-12-23 with a 22 s clip and the real services: 16 s until the English captions were there, and 90 s for the whole reel with the captions already remembered. 31 of these seconds were lost because both models of Google refused.
 - Most of the remaining time (about 32 s) is the drawing of 988 pictures by Remotion.
 - Tested and not worth it: more pictures at the same time (slower), Remotion's newer video part (14% slower), a smaller blurred strip, more encoder threads (no gain).
 
@@ -422,7 +427,7 @@ In the web app, same clip as an iPhone HDR file (25 MB), measured on 2026-12-22 
 | Corrections: a word or two and the price | 32 to 33 s, Rs 0 |
 | The same after the working files on the Mac were deleted | 79 s |
 
-A completely new reel on a busy day at Google therefore takes about 4 minutes plus the upload (added up: 145 s, and 80 s for the languages; not measured in one go).
+A completely new reel therefore takes about 2 minutes plus the upload. When Google is too busy on the first try, about 5 minutes, because of the 3 minutes of waiting (both added up from the parts, not measured in one go).
 
 Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 4.3.5, Zod 4.6.7.
 
@@ -439,7 +444,7 @@ Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Web app (server side) and worker |
 | `DAILY_REEL_LIMIT`, `RAW_RETENTION_DAYS`, `CUT_RETENTION_DAYS` | Limits of the web app. Read by the worker when it starts |
 | `FFMPEG_PATH`, `FFPROBE_PATH` | Where FFmpeg is |
-| `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB` | Only `npm run cut` and `npm run captions` |
+| `SILENCE_MIN_SECONDS`, `SILENCE_PADDING_SECONDS`, `SILENCE_NOISE_DB` | Only `npm run cut` |
 | `APP_URL` | Only `npm run check`: the address of the live site. Empty = only this computer is checked |
 
 ### Settings by hand for the web app
@@ -503,7 +508,7 @@ Do not write the live address into this file, because the repository is public.
 
 ### Phone test
 
-With Wi-Fi off, so it runs over mobile data. The first round is free with `MOCK_AI=true npm run worker`. A finished reel is about 40 MB, and Before and After are loaded only when they are played.
+With Wi-Fi off, so it runs over mobile data. The first round is free with `MOCK_AI=true npm run worker`; its captions are only sample text. A finished reel is about 40 MB, and Before and After are loaded only when they are played.
 
 - [ ] The live address opens the login page. A wrong password gives a plain message. The right one shows the reels
 - [ ] "Editor online" at the top. After Ctrl+C on the Mac it says "Editor offline"
@@ -513,7 +518,7 @@ With Wi-Fi off, so it runs over mobile data. The first round is free with `MOCK_
 - [ ] Before and After play with sound
 - [ ] Share sends the video to WhatsApp or Instagram. Download saves it
 - [ ] Correct a word and the price: ready in about 35 seconds, and the AI cost stays the same
-- [ ] One real reel with `npm run worker`: right words, right price and offer
+- [ ] One real reel with `npm run worker`: English captions that say what was said, right price and offer
 - [ ] Log out, then open the address of the reel: the login page comes
 
 ### From zero on a Mac
@@ -533,12 +538,13 @@ Checklist by phase:
 - [x] Phase 3: Gemini key with billing on; Claude API key with credit; licensed music; sample logo and photos
 - [x] Phase 4: Supabase project, R2 bucket, all values in `.env.local`
 - [x] Phase 4: the four settings by hand above (`npm run check` was all ok on 2026-12-23)
-- [ ] Phase 5: the steps in "Put the web app online", then the phone test
+- [x] Phase 5: the steps in "Put the web app online" (done on 2026-12-23, `npm run check` all ok)
+- [ ] Phase 5: the phone test, with one real reel
 
 ## 9. Run, test, deploy
 
 ```
-npm run dev                                                # web app and worker together, real AI (about Rs 6-9 per reel)
+npm run dev                                                # web app and worker together, real AI (about Rs 5-8 per reel)
 MOCK_AI=true npm run dev                                   # the same with sample answers, free
 npm run worker                                             # only the worker, for the live site. Keeps the Mac awake. Real AI
 MOCK_AI=true npm run worker                                # the same with sample answers, free
@@ -551,9 +557,7 @@ Without the web app:
 npm run cut -- "test-clips/my video.mp4"                   # normal
 npm run cut -- "test-clips/my video.mp4" --preset gentle   # or tight
 npm run cut -- --help                                      # all options
-npm run sarvam-test -- "test-clips/my video.mp4"           # compare Sarvam settings (about Rs 1.50)
-npm run captions -- "test-clips/my video.mp4"              # cut and add captions
-npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 6-9 for a 30 s clip)
+npm run reel -- "test-clips/my video.mp4" --name shop1     # finished reel (about Rs 5-8 for a 30 s clip)
 npm run rerender -- shop1                                  # again after corrections, free
 npm run rerender -- shop1 --stills                         # only pictures of the key moments, about 10 s
 npm run reel -- "test-clips/my video.mp4" --words-only     # only the words, before paying for the rest
@@ -581,7 +585,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | Analyse before cutting | One cut instead of two |
 | Cut video is kept for re-renders | Raw footage is deleted after 7 days, cut videos after 30. Both configurable |
 | Product cut-out by our own code | Free and private; works only on plain backgrounds, and refuses instead of showing a bad edge |
-| Poppins font | Drawn for Latin and Devanagari together, open licence (SIL OFL), looks more modern than Noto Sans |
+| Poppins font | Open licence (SIL OFL), looks more modern than Noto Sans, and also has Hindi letters |
 | Stills before the full render | Layout faults are found in 10 to 20 s instead of a minute |
 | Fast encoder setting (`veryfast`) with a higher quality level: cut video crf 14, finished video crf 16 | Less time, same picture. All 988 pictures were compared with an almost uncompressed version: VMAF 98.8 before and now, worst picture 92.8 before and 93.4 now. Before: `medium` with crf 19 and 18 |
 | Colour-corrected video is kept | Word corrections do not change it, so making it again wasted about 8 s per re-render |
@@ -589,7 +593,10 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | Local face detection (YuNet) | Free, private, several looks per second |
 | Local voice detector (Silero) instead of `silencedetect` | Volume alone cannot tell a thump from a word. On the first real clip a fixed -30 dB level would have removed quiet speech |
 | Code inserts price and contact details | The AI can never change a number |
-| Caption script fixed per reel | Changing it needs another paid Sarvam call, which re-render must not make |
+| Captions in English only | The owner's decision for version 1 (2026-12-23): less clutter, and easier to check than Odia or Hindi letters |
+| Claude writes the English from Sarvam's words and Sarvam's own translation | Google's Gemini could listen by itself, and was planned for this. But it was overloaded on 2026-12-22 and three times on 2026-12-23, and the captions are too important to wait for it. The second hearing shows where a word may be wrong |
+| A reel is finished without Gemini's look at the video when Google is still busy on the second try | A finished reel with a clear note is better than no reel |
+| The cut follows the spoken words, the English is placed afterwards | A word in a translation has no exact time of its own, so it must never decide where the video is cut |
 | Normal preset, with small zoom changes | Chosen by the owner after watching all three versions |
 | Captions are planned from the original sound | Words found by Sarvam can stop a cut, and one transcript works for every cutting style |
 | Uploads in parts | A dropped mobile connection does not restart a 500 MB upload |
@@ -611,11 +618,11 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 **To decide or check by the owner**
 
-- **Put the web app online:** the steps in section 8, then the phone test there.
+- **The phone test** in section 8, with one real reel.
 - **Vercel Pro** before the app is used for clients, see section 8.
 - The Supabase project is in Ireland. From India, a page therefore opens a little slower than with a project in Mumbai (about 0.2 seconds, estimated). A project cannot move, so changing this means a new project in Mumbai and `bom1` in `web/vercel.json`. If wanted, best before real client data is in it.
 - Watch `/out/phase4-test/reel.mp4`, the first reel made in the browser with the real AI services. The word "Lane" is marked as doubtful there.
-- **When Gemini is busy:** accept the wait, or pay about Rs 3 to 4 more per reel for Google's "priority" lane? See "Known problems".
+- **Google's "priority" lane** for Gemini, about Rs 1 to 1.50 more per reel, would make it rare that a reel is made without the look at the video. Not needed for now, see "Known problems".
 - Second reel: the video shows one blue cloth, the photo a stack of 12 handkerchiefs. Do Rs 3,000 and Buy 1 Get 1 Free fit that stack?
 - Second reel: the speaker says the details are below, but name and phone are empty. Put them in the Instagram caption.
 - Doubtful words are marked `CHECK` in `/out/final-test/words.txt`. Also check the spelling of the place name there.
@@ -626,19 +633,20 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 **Known problems**
 
-- **The live site itself is not tested yet**, because it does not exist before the owner's steps. Tested on this Mac: Vercel's own build program with these settings, the packages for Linux, and the finished build together with `npm run worker` as two separate programs, with the real bucket and a normal browser.
-- **No whole reel has gone through the real Supabase project yet.** Its settings are all ok, but the table was still empty on 2026-12-23. The queue was tested with a stand-in that uses the same kind of database and the real SQL file. The first free test reel proves it.
+- The live site, the real Supabase project and the queue are proven by the first free test reel, sent from the owner's phone on 2026-12-23 and ready after 98 seconds. No reel with the real AI services has gone through the live site yet.
+- **English captions:** when a phrase is translated, only its start and end are exact. The word that is lit up inside it follows the speech only roughly.
+- **Claude does not hear the sound.** When Sarvam hears a wrong word both times, the caption is wrong too, and it may not be marked. Names are the most likely case (in the first real test the app's own name was heard wrong, and it was marked). Always read the captions once before posting.
+- The English captions were checked with real speech in English, Hindi and Odia, with one short clip each (2026-12-23).
 - If the repository is made private while the Vercel plan is Hobby, Vercel refuses new versions until the commits carry an email address that belongs to the owner's GitHub account. Now they carry an automatic one from this Mac.
 - For Supabase, all logins of the live site come from the same few addresses. It allows 30 at once and 150 in 5 minutes, which is plenty for one user.
 - A finished reel has about 40 MB for 35 seconds. That is a lot for mobile data. Planned for Phase 6: a lighter file for watching, the full one for download.
 - Which music is used cannot be chosen in the web app, only on or off.
 - Old browsers may show no preview for a HEIC photo or an HEVC video. The reel itself is not affected.
 - When the face fills the picture, there is little room for graphics, so the price and offer below the chin are small. Hold the phone further away.
-- Hindi with English is proven on the second clip. Hindi mixed into Odia has **not been proven yet**.
 - The first clip has almost no free room at the start, so the hook touches the beard there.
 - The program only warns when the product in the video differs from the photo.
 - The AI plan varies between runs. For the second clip, the product scene was shortened and the place card added by hand in `edit.json`.
-- Google's Gemini was overloaded on 2026-12-22. The main model (3.8 Flash) refused every time. The backup (3.6 Flash) gave all real answers, but refused once too. Late in the evening both refused the video question three times within 10 minutes (nothing billed). After 10 minutes of rest one press on Retry was enough: the backup answered in 33 seconds. When both refuse, wait a few minutes and run the same command again, or press Retry in the web app; answers that were already paid for are used again. This is a lack of room at Google that hits all customers, not a limit of our account. Two ideas, to be decided by the owner: (1) when both refuse three times, make the reel without Gemini's look at the video, and say so on the page; (2) Google's "priority" lane: such requests are not turned away when it is busy. It works with both of our models and is one extra word in the request (`service_tier`), but Gemini then costs 75 to 100% more, about Rs 3 to 4 per reel (Google's page "Priority inference", in preview, read on 2026-12-23).
+- Google's Gemini is often overloaded: on the evening of 2026-12-22, and at 13:59, 14:10 and 14:20 on 2026-12-23. Both models refused or stayed silent, nothing was billed. This is a lack of room at Google that hits all customers, not a limit of our account. Since 2026-12-23 it can no longer stop a reel in the web app, see "When Gemini is busy". Google's "priority" lane would help too: such requests are not turned away when it is busy. It works with both of our models and is one extra word in the request (`service_tier`), but Gemini then costs 75 to 100% more (Google's page "Priority inference", in preview, read on 2026-12-23).
 - The answer in pieces is proven with the backup model only, because the main model refused. Both use the same connection.
 - Noise reduction can differ very slightly between two runs of the same clip (seen once in 5 runs, about 44 dB below the voice, so it should not be audible). It was already so before. A re-render always uses the saved sound.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
@@ -655,8 +663,8 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 5, the owner's part:** the steps in "Put the web app online" (section 8), a free test reel, then the phone test over mobile data. The worker stays on the Mac, because video work must never run on Vercel.
-2. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client.
+1. **Phase 5, the rest:** the phone test over mobile data (section 8), with one real reel. The worker stays on the Mac, because video work must never run on Vercel.
+2. **Phase 6:** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. Idea for speed: let Gemini watch the video while Claude writes the captions, instead of one after the other (about 8 s less).
 
 ### Phases
 
@@ -664,10 +672,10 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | --- | --- | --- |
 | 0 (built) | Plan and documents | Plan approved |
 | 1 (built) | Command line: video in, pauses removed, 9:16 MP4 out | No chopped words on test clips |
-| 2 (built) | Sarvam transcript and Remotion captions | Hindi, Hinglish and Odia captions are correct |
+| 2 (built) | Sarvam transcript and Remotion captions | Captions are correct. English only since 2026-12-23 |
 | 3 (built, owner to approve the reel) | Gemini, Claude plan, photos, logo, music, one template | The reel is postable |
 | 4 (built) | Web app, Supabase, R2, job queue, all pages, corrections | A reel can be made from the browser |
-| 5 (code ready, the owner puts it online) | Vercel and phone testing on mobile data | Works from the phone away from home |
+| 5 (online, phone test open) | Vercel and phone testing on mobile data | Works from the phone away from home |
 | 6 | Other two templates, polish | Ready to show a client |
 
 ### Later (not in the MVP)
@@ -688,3 +696,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-22 | Faster with the same picture quality: fast encoder setting with a higher quality level for the cut and the finished video; colour-corrected video kept between re-renders. Gemini: answers arrive in pieces, `GEMINI_TIMEOUT_SECONDS` added, the backup is asked once when the main model is busy or silent, a busy model is left alone for 10 minutes, and model, cost, time and reason are printed and saved. Settings are checked before anything is paid | Owner approved speed ideas 1 to 3 (idea 4, drawing only changed seconds, waits for the web app) and wanted no long waits for a busy model | `worker/src/gemini.ts`, `reel.ts`, `grade.ts`, `render-reel.ts`, `render.ts`, `captions.ts`, `ffmpeg.ts`, `worker/test/`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Phase 4: the web app on this Mac.** Pages for login, reels, new reel, one reel, and businesses. Database with Row Level Security and a job queue. Private files in R2 with links that run out, uploads in parts. A worker that takes each job once, takes over stuck ones and deletes old files. iPhone HDR video and HEIC photos. Corrections draw only the changed seconds. Costs per reel, daily limit. New commands `dev`, `worker` and `check`, new settings `DAILY_REEL_LIMIT` and `APP_URL`. Errors in plain words in the whole pipeline. Tests also cover the database, uploads and stopping a job | Owner request, Phase 4 | `web/`, `supabase/`, `scripts/`, `shared/`, `worker/src/worker.ts`, `job.ts`, `pieces.ts`, `plain.ts`, `web-files.ts`, smaller changes in most files of `worker/`, `package.json`, `package-lock.json`, `.env.example`, `.gitignore`, `PROJECT.md` |
 | 2026-12-23 | **Phase 5, code side: ready for Vercel.** Settings for Vercel in the repository (Next.js, only the packages of the web app, Dublin, Node 24). The build stops when one of the six values is missing or a key of the worker is there. `npm run worker` keeps the Mac awake and warns about a second worker. `npm run check` also tests the live site and prints the finished CORS text. One list of settings instead of four. Fixed: with `npm run worker`, Ctrl+C arrived twice and ended the worker too early, and closing the window did the same. The app then said "online" for up to 45 seconds, and a reel in progress could be given back only after 2 minutes. Steps for going online and the phone test written down | Owner request, Phase 5 | `web/vercel.json`, `web/package.json`, `web/next.config.ts`, `shared/settings.ts`, `shared/storage.ts`, `shared/test/`, `scripts/`, `worker/src/worker.ts`, `job.ts`, `reel.ts`, `package.json`, `package-lock.json`, `.env.example`, `PROJECT.md` |
+| 2026-12-23 | **Captions in English only.** Sarvam gives the spoken words of any language with their times and a second hearing in English, Claude writes the English phrase by phrase, and our code puts it on the right times. Gone: the choice of a language (web app, businesses, command line), Gemini's question about the language of each word, and the commands `captions` and `sarvam-test`. Doubts are shown once for each phrase, with what was heard. Caption lines are more even, never run from one phrase into the next, do not end in a small word, and do not flash up when someone speaks fast. Only whole phrases can be cut out as a weak take. **When Google's Gemini stays busy, the web app finishes the reel without its look at the video** and says so in a note. Sample captions now say that they are samples, and so does the page of a test reel. The database is unchanged. Also written down: the steps for going online are done, and the first free test reel went through the live site | The owner's decision for version 1. In the first phone test the captions were in Odia and Hindi and did not match the speech (they were the sample words of the free test), and mixed letters are cluttered and hard to check. Gemini was first planned for the English, but refused three times in one afternoon | `worker/src/captions.ts` (new content), `claude.ts` (new), `sarvam.ts`, `listen.ts`, `gemini.ts`, `analyse.ts`, `planner.ts`, `mock.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cli.ts`, `language.ts` and `sarvam-test.ts` (deleted), `worker/remotion/index.tsx`, `worker/test/`, `shared/pages.ts`, `shared/reels.ts`, `web/app/`, `web/lib/`, `package.json`, `.env.example`, `CLAUDE.md`, `PROJECT.md` |

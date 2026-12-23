@@ -11,8 +11,8 @@ import { percent, STEPS, type Reel, type Step } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
 import { openStorage } from "../../shared/storage.ts";
 import { saveJson } from "./assets.ts";
+import { writeWords } from "./captions.ts";
 import { endJob, settingsFor, TMP, type Order, type Report } from "./job.ts";
-import { writeWords } from "./language.ts";
 import { explain, Plain, type Cost } from "./plain.ts";
 import type { State } from "./reel.ts";
 
@@ -147,7 +147,7 @@ async function make(reel: Reel, stop: AbortController) {
   };
   try {
     await fillFolder(reel, dir, stop.signal, (p) => go("files", p));
-    const done = await runChild({ job: reel.job, dir, language: reel.language, music: reel.music_on }, id, stop.signal, { step: go, paid });
+    const done = await runChild({ job: reel.job, dir, music: reel.music_on, lookMayFail: reel.attempts > 1 }, id, stop.signal, { step: go, paid });
 
     go("saving");
     // A new name each time, so no phone shows an old version from its memory.

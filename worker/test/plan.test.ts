@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Brand, Plan, upgradePlan } from "../../shared/plan.ts";
 import { cutPixels } from "../src/cutout.ts";
-import { joinLanguages, lettersOf, readWords, writeWords } from "../src/language.ts";
 import { face, facePath, freeZone, head, pathAt, SAFE, touches, videoPlace, zoomAt, CAPTION, DEAL, PANEL, PRODUCT, W } from "../src/layout.ts";
 import { explain, Plain } from "../src/plain.ts";
 import { captionPages, inkOn, keyMoments, logoCorner, seenIn } from "../src/render-reel.ts";
-import { onlyWords, removedRanges } from "../src/reel.ts";
+import { removedRanges } from "../src/reel.ts";
 import { freePlaces } from "../src/planner.ts";
 import { cuesFor, effectTrack } from "../src/sfx.ts";
 import { fitPlan, makeTimeline, renumber, type Scene } from "../src/timeline.ts";
@@ -77,12 +76,6 @@ test("after a correction, what no longer fits is left out and the rest stays", (
   assert.deepEqual([f.problems, f.leftOut, f.timeline.heroes.length, f.timeline.showcases.length, f.timeline.hook?.text], [[], ["large words"], 1, 1, "Buy 1 Get 1 Free"]);
   assert.equal(early.heroWords.length, 2);
 });
-test("hmm gets no caption, no number, and its sound goes; a word without time gets a moment", () => {
-  const w = (text: string, start: number, end: number, id: number) => ({ text, start, end, id, language: "hindi" as const, doubt: "" });
-  const { words: only, gone } = onlyWords([w("एक", 0, 1, 1), w("हम्म", 1.5, 2, 2), w("दो", 2.5, 2.5, 3), w("तीन", 3, 3.4, 4)], [{ start: 0, end: 4 }], 4);
-  assert.deepEqual(only.map((x) => [x.text, x.id, x.end > x.start]), [["एक", 1, true], ["दो", 2, true], ["तीन", 3, true]]);
-  assert.deepEqual(gone, [{ start: 1.5, end: 2 }]);
-});
 test("only the pieces in which something changed get a new name", () => {
   const box = { x: 0, y: 0, w: 1, h: 1 }, files = { v: "video", tile: "t", clean: "c", p: "photo" };
   const page = (text: string, start: number) => ({ start, end: start + 1, words: [{ text, start, end: start + 0.9, doubt: "not on the screen" }] });
@@ -107,31 +100,6 @@ test("the owner reads plain words; only free problems are tried again by themsel
   const useless = explain(new Plain("wrong form", { again: true, usage })); assert.match(useless.text, /₹0\.92.*Retry/); assert.equal(useless.retryIn, null);
   assert.match(explain(Object.assign(new Error("write"), { code: "ENOSPC" })).text, /disk/);
   const crash = explain(new Error("/Users/x/secret-path failed")); assert.ok(!crash.text.includes("secret-path") && crash.retryIn === 20);
-});
-
-const heard = (text: string, language: any, sure = 0.95) => ({ n: 1, heard: "", text, language, sure, note: "" });
-test("letters tell the language", () => {
-  assert.deepEqual(["ମୁଁ", "मैं", "edit", "50", "ମୁଁ edit"].map(lettersOf), ["odia", "hindi", "english", null, null]);
-});
-test("each word keeps its own language and letters; disagreement is marked, not changed", () => {
-  const w = [{ text: "ଏଡ଼ିଟ୍", start: 1, end: 1.5 }];
-  assert.deepEqual([joinLanguages(w, [heard("edit", "english")], [])[0]].map((x) => [x.text, x.language, x.doubt]), [["edit", "english", ""]]);
-  const phrase = { start: 0.8, end: 1.8, language: "hi-IN", words: [{ text: "मैं", start: 1, end: 1.5 }] };
-  const d = joinLanguages([{ ...w[0], text: "ମୁଁ" }], [heard("ମୁଁ", "odia")], [phrase])[0];
-  assert.equal(d.text, "ମୁଁ"); assert.match(d.doubt, /Hindi/);
-  assert.match(joinLanguages(w, [heard("edit", "odia")], [])[0].doubt, /but wrote/);
-  assert.match(joinLanguages(w, [heard("edit", "english", 0.4)], [])[0].doubt, /40%/);
-  assert.throws(() => joinLanguages(w, [], []));
-  const many = Array.from({ length: 12 }, (_, i) => ({ ...w[0], text: `ମୁଁ${i}`, start: i, end: i + 0.5 })), answers = many.map((x, i) => ({ ...heard("ମୁଁ", "odia"), n: i + 1 })).filter((x) => x.n !== 4);
-  const r = joinLanguages(many, answers, []); assert.equal(r.length, 12); assert.deepEqual([r[3].text, r[3].id, r[4].text], ["ମୁଁ3", 4, "ମୁଁ"]); assert.match(r[3].doubt, /skipped/);
-});
-test("words.txt: reads back, accepts corrections, explains mistakes", () => {
-  const w = joinLanguages([{ text: "ମୁଁ", start: 1, end: 2 }, { text: "x", start: 2, end: 3 }], [heard("ମୁଁ", "odia"), { ...heard("edit", "english", 0.3), n: 2 }], []);
-  const file = writeWords(w, "demo");
-  assert.deepEqual(readWords(file, 2), ["ମୁଁ", "edit"]);
-  assert.deepEqual(readWords(file.replace("| ମୁଁ", "| मैं हूँ").replace("| edit", "|"), 2), ["मैं हूँ", ""]);
-  assert.throws(() => readWords(file.replace(/^ {2}2 .*$/m, ""), 2), /word 2 is missing/);
-  assert.throws(() => readWords(file.replace("  2 |", "  2 "), 2), /cannot be read/);
 });
 
 test("a close face is moved above the captions, and moves at a cut, not before it", () => {

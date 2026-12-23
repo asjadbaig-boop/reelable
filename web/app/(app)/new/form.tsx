@@ -4,9 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FileCard, Picker } from "@/components/files.tsx";
 import { button, card, cx, Field, input, Notice, Spinner } from "@/components/ui.tsx";
 import { partOf, uploads, useDraft } from "@/lib/draft.ts";
-import { LANGUAGES, LIMITS, TEMPLATES, type Speaker } from "../../../../shared/reels.ts";
+import { LIMITS, TEMPLATES } from "../../../../shared/reels.ts";
 
-export type SavedBusiness = { id: string; name: string; phone: string; language: Speaker; logo: string | null };
+export type SavedBusiness = { id: string; name: string; phone: string; logo: string | null };
 
 function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return <section className={cx(card, "grid grid-cols-1 gap-5 p-5 md:p-6")}><div><h2 className="text-lg">{title}</h2>{hint && <p className="mt-0.5 text-[15px] text-soft">{hint}</p>}</div>{children}</section>;
@@ -19,7 +19,7 @@ export function NewReel({ businesses, full }: { businesses: SavedBusiness[]; ful
   const raw = d.uploads.find((u) => u.kind === "raw"), logo = d.uploads.find((u) => u.kind === "logo"), photos = d.uploads.filter((u) => u.kind === "photo");
   const chosen = businesses.find((b) => b.id === f.businessId), part = Math.floor(partOf(d.uploads) * 100), stuck = d.uploads.some((u) => u.state === "stuck"), waiting = d.pressed && !d.sending;
 
-  const choose = (b: SavedBusiness | null) => uploads.fill(b ? { businessId: b.id, businessName: b.name, phone: b.phone, language: b.language } : { businessId: null, businessName: "", phone: "" });
+  const choose = (b: SavedBusiness | null) => uploads.fill(b ? { businessId: b.id, businessName: b.name, phone: b.phone } : { businessId: null, businessName: "", phone: "" });
   // The first saved business is chosen, as long as nothing was typed. One that was deleted meanwhile is let go.
   useEffect(() => {
     if (f.businessId ? !chosen : businesses.length && !f.businessName && !f.phone && !d.uploads.length) choose(businesses[0] ?? null);
@@ -42,7 +42,7 @@ export function NewReel({ businesses, full }: { businesses: SavedBusiness[]; ful
 
   return (
     <form className="mt-6 grid grid-cols-1 gap-4" onSubmit={(e) => { e.preventDefault(); press(); }}>
-      <Part title="Your video" hint="One person who speaks clearly. 20 to 60 seconds is best, 3 minutes at most.">
+      <Part title="Your video" hint="One person who speaks clearly. 20 to 60 seconds is best, 3 minutes at most. The captions are in English.">
         <div ref={video} className="grid gap-3">
           {raw ? <FileCard upload={raw} icon={<Film aria-hidden className="size-6" />} /> : (
             <Picker id="raw" accept="video/*,.mp4,.mov,.m4v" onFiles={(x) => add("raw", x)} invalid={!!wrong.raw} className="min-h-44 flex-col">
@@ -100,14 +100,6 @@ export function NewReel({ businesses, full }: { businesses: SavedBusiness[]; ful
               <span className="grow"><span className="block font-semibold">{t.name}</span><span className="block text-sm font-normal text-soft">{t.about}</span></span>
               {t.ready ? <Check aria-hidden className="size-5 shrink-0 sm:hidden" /> : <span className="shrink-0 rounded-full bg-paper px-2.5 py-1 text-xs font-medium">Coming soon</span>}
             </label>))}
-        </div>
-        <div className="grid gap-2">
-          <p id="language" className="text-[15px] font-medium">Main language of the speaker</p>
-          <div role="radiogroup" aria-labelledby="language" className="grid grid-cols-2 gap-2">
-            {(Object.keys(LANGUAGES) as Speaker[]).map((l) => (
-              <label key={l} className={cx(CHOICE, "justify-center", look(f.language === l))}><input type="radio" name="language" checked={f.language === l} onChange={() => uploads.fill({ language: l })} className="sr-only" />{LANGUAGES[l]}</label>))}
-          </div>
-          <p className="text-sm text-soft">Mixed languages are fine. Each word is written in the language it is spoken in.</p>
         </div>
         <label className="flex min-h-12 cursor-pointer items-center gap-3 text-[15px]">
           <Music aria-hidden className="size-5 text-soft" /><span className="grow font-medium">Quiet background music</span>

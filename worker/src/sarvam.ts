@@ -4,12 +4,13 @@ import type { Range } from "./ranges.ts";
 import { sarvamCostInr } from "../../shared/prices.ts";
 import { fillMissingTimes, type RawWord, type Word } from "./transcript.ts";
 
-/** verbatim = word for word, numbers stay as spoken words. */
-export type Mode = "translit" | "codemix" | "verbatim";
-export type Transcript = {
-  words: Word[]; text: string; language: string | null; languageProbability: number | null;
-  model: string; mode: Mode; askedLanguage: string; costInr: number; mock: boolean;
-};
+/** The words that were heard, in the letters of the language that was spoken. captions.ts makes the English captions from them. */
+export type Transcript = { words: Word[]; text: string; language: string | null; model: string; costInr: number };
+/** verbatim: word for word, also every "hmm", so its sound can be cut out. unknown: Sarvam finds out the language by itself. */
+export const ASK = { mode: "verbatim", language_code: "unknown", timestamp_granularity: "word" };
+/** The second hearing: Sarvam's own English translation. It has no times for the words. */
+export const ASK_ENGLISH = { mode: "translate", language_code: "unknown" };
+export const speechModel = () => process.env.SARVAM_MODEL || "saaras:v4";
 
 const VAD_RATE = 16000;
 
@@ -36,21 +37,19 @@ const EXPLAIN: Record<number, string> = {
   403: "Sarvam did not accept the key. Check SARVAM_API_KEY in .env.local.",
 };
 
-async function callOnce(wav: Buffer, o: { model: string; mode: Mode; language: string }) {
+async function callOnce(wav: Buffer, ask: Record<string, string>) {
   const key = process.env.SARVAM_API_KEY;
   if (!key) throw new Plain("No Sarvam key found. Put SARVAM_API_KEY in .env.local.");
   const base = process.env.SARVAM_BASE_URL || "https://api.sarvam.ai";
   for (let attempt = 1; ; attempt++) {
     const form = new FormData();
     form.set("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "audio.wav");
-    form.set("model", o.model); form.set("mode", o.mode);
-    form.set("language_code", o.language); form.set("timestamp_granularity", "word");
+    for (const [k, v] of Object.entries({ model: speechModel(), ...ask })) form.set(k, v);
     let status = 0, detail = "";
     try {
       const r = await fetch(`${base}/speech-to-text`, { method: "POST", body: form,
         headers: { "api-subscription-key": key }, signal: AbortSignal.timeout(60_000) });
-      if (r.ok) return await r.json() as { transcript: string; language_code: string | null;
-        language_probability?: number | null; words?: RawWord[] };
+      if (r.ok) return await r.json() as { transcript: string; language_code: string | null; words?: RawWord[] };
       status = r.status;
       detail = (await r.text()).slice(0, 300);
     } catch (e) { detail = e instanceof Error ? e.message : String(e); }
@@ -61,36 +60,33 @@ async function callOnce(wav: Buffer, o: { model: string; mode: Mode; language: s
   }
 }
 
-export async function transcribe(
-  audio: Float32Array, chunks: Range[], o: { mode: Mode; language: string },
-): Promise<Transcript> {
-  const model = process.env.SARVAM_MODEL || "saaras:v4";
+export async function transcribe(audio: Float32Array, chunks: Range[]): Promise<Transcript> {
   const words: Word[] = [], texts: string[] = [];
-  let language: string | null = null, probability: number | null = null;
+  let language: string | null = null;
   for (const c of chunks) {
-    const r = await callOnce(wavPart(audio, c), { model, ...o });
+    const r = await callOnce(wavPart(audio, c), ASK);
     const timed = r.words ?? [];
     if (r.transcript.trim() && timed.length === 0) throw new Plain("Sarvam, the speech service, sent words without their times. Try again in a few minutes.");
     for (const w of fillMissingTimes(timed, c.end - c.start))
       if (w.text.trim()) words.push({ text: w.text.trim(), start: w.start + c.start, end: w.end + c.start });
     texts.push(r.transcript.trim());
-    language ??= r.language_code; probability ??= r.language_probability ?? null;
+    language ??= r.language_code;
   }
-  return { words, text: texts.join(" "), language, languageProbability: probability, model, mode: o.mode,
-    askedLanguage: o.language, costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)), mock: false };
+  return { words, text: texts.join(" "), language, model: speechModel(), costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)) };
 }
 
-/** Free stand-in for building and testing: sample words spread over the places where someone speaks. */
-export function mockTranscript(speech: Range[], o: { mode: Mode; language: string }): Transcript {
-  const sample = (o.mode === "translit"
-    ? "Namaskar bandhu mane aaji ama dokan re nua silk saree asichhi bahut badhiya quality hai aap zaroor aaiye"
-    : "ନମସ୍କାର ବନ୍ଧୁମାନେ ଆଜି ଆମ ଦୋକାନରେ ନୂଆ silk saree ଆସିଛି बहुत बढ़िया क्वालिटी है आप ज़रूर आइए").split(" ");
-  const words: Word[] = [];
-  for (const s of speech) {
+/** What was said, translated by Sarvam itself. Only used to find words that were heard in another way. */
+export async function translate(audio: Float32Array, chunks: Range[]): Promise<{ text: string; costInr: number }> {
+  const texts: string[] = [];
+  for (const c of chunks) texts.push((await callOnce(wavPart(audio, c), ASK_ENGLISH)).transcript.trim());
+  return { text: texts.join(" ").trim(), costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)) };
+}
+
+/** Free stand-in for building and testing: something is "said" wherever someone speaks. */
+export function mockTranscript(speech: Range[]): Transcript {
+  const words = speech.flatMap((s) => {
     const n = Math.max(1, Math.round((s.end - s.start) / 0.4)), len = (s.end - s.start) / n;
-    for (let i = 0; i < n; i++)
-      words.push({ text: sample[words.length % sample.length], start: s.start + i * len, end: s.start + (i + 1) * len });
-  }
-  return { words, text: words.map((w) => w.text).join(" "), language: null, languageProbability: null,
-    model: "mock", mode: o.mode, askedLanguage: o.language, costInr: 0, mock: true };
+    return Array.from({ length: n }, (_, i): Word => ({ text: "sample", start: s.start + i * len, end: s.start + (i + 1) * len }));
+  });
+  return { words, text: "sample", language: null, model: "mock", costInr: 0 };
 }

@@ -50,14 +50,14 @@ export async function reelView({ db }: Me, id: string): Promise<ReelView | null>
     must("ask for the editor", db.rpc("editor_online"))]);
   const r = data as Reel | null;
   if (!r) return null;
-  const state = r.state as { words: (CaptionWord & { afterPause?: boolean })[]; mock: boolean } | null;
+  const state = r.state as { words: CaptionWord[]; mock: boolean } | null;
   const name = `${titleOf(r).normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "") || "reel"}-${(r.submitted_at ?? r.created_at).slice(0, 10)}.mp4`;
   return {
     id: r.id, title: titleOf(r), when: whenOf(r.submitted_at ?? r.created_at),
     progress: { status: r.status, job: r.job, step: r.step, progress: r.progress, error: r.error, online },
     version: r.reel_key ?? "", details: { businessName: r.business_name, phone: r.phone, price: r.price, offer: r.offer },
     video: await viewLink(r.reel_key), before: await viewLink(r.before_key), poster: await viewLink(r.thumb_key), download: await viewLink(r.reel_key, name), fileName: name,
-    words: state && !r.files_deleted_at ? state.words.map((w, i) => ({ text: r.texts[i] ?? w.text, was: w.text, start: w.start, end: w.end, language: w.language, doubt: w.doubt, afterPause: w.afterPause })) : null,
+    words: state && !r.files_deleted_at ? state.words.map((w, i) => ({ text: r.texts[i] ?? w.text, was: w.text, start: w.start, end: w.end, doubt: w.doubt, afterPause: w.afterPause, phrase: w.phrase })) : null,
     why: r.files_deleted_at ? "The working files of this reel were deleted to save space, so it cannot be corrected any more. The finished reel stays." : "",
     canRetry: r.status === "failed" && (r.job === "full" ? !!r.raw_key : !r.files_deleted_at),
     notes: r.notes, credit: r.music_credit, sample: state?.mock ?? false, seconds: r.video_seconds, made: r.work_seconds,
@@ -65,4 +65,4 @@ export async function reelView({ db }: Me, id: string): Promise<ReelView | null>
   };
 }
 /** The costs are saved with the name of the model, such as "gemini-3.8-flash". */
-const MAKERS: Record<string, string> = { sarvam: "Listening (Sarvam)", gemini: "Checking words, watching (Gemini)", claude: "Planning the edit (Claude)" };
+const MAKERS: Record<string, string> = { sarvam: "Listening (Sarvam)", gemini: "Watching the video (Gemini)", claude: "English captions and edit plan (Claude)" };

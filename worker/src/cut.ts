@@ -29,7 +29,7 @@ export const PRESETS: Record<string, Settings> = {
 
 export async function cutVideo(
   input: string, outBase: string, settings: Settings, extraRemove: Range[] = [],
-  /** Phase 2: gets the original sound and the places with speech, returns the words. */
+  /** Gets the original sound and the places with speech, returns the words that were heard. */
   listen?: (audio: Float32Array, chunks: Range[], speech: Range[]) => Promise<Transcript & { extraRemove?: Range[] }>,
 ) {
   const started = performance.now();

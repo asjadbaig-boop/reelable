@@ -8,23 +8,23 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { INR_PER_USD } from "../../shared/prices.ts";
 import { Edit, upgradePlan, type Analysis, type Plan } from "../../shared/plan.ts";
+import { NOT_WATCHED } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
-import { analyse } from "./analyse.ts";
+import { analyse, NOTHING_SEEN, orWithout } from "./analyse.ts";
 import { readAssets, readBrand, saveJson } from "./assets.ts";
 import { hash, once } from "./cache.ts";
+import { askEnglish, CAPTION_RULES, englishPrompt, makeLines, placeWords, readWords, wholePhrases, writeWords, type Heard, type Line, type SpokenWord } from "./captions.ts";
 import { cutVideo, PRESETS } from "./cut.ts";
 import { findFaces, type FacePoint } from "./face.ts";
 import { FPS, probe } from "./ffmpeg.ts";
-import { askGemini, geminiSettings, type Usage } from "./gemini.ts";
+import { geminiSettings, type Usage } from "./gemini.ts";
 import { measureGrade } from "./grade.ts";
-import { HeardWords, joinLanguages, languagePrompt, lettersOf, readWords, writeWords, type Phrase, type SpokenWord } from "./language.ts";
-import { listenOnce } from "./listen.ts";
-import { mockAnalysis, mockHeard, mockPlan } from "./mock.ts";
+import { listenOnce, translateOnce } from "./listen.ts";
+import { mockAnalysis, mockEnglish, mockPlan } from "./mock.ts";
 import { Plain, type Cost, type Listener } from "./plain.ts";
 import { askPlan, planPrompt, RULES } from "./planner.ts";
 import { mapTime, type Range } from "./ranges.ts";
 import { renderReel } from "./render-reel.ts";
-import { wavPart } from "./sarvam.ts";
 import { fitPlan, makeTimeline, renumber, type Scene } from "./timeline.ts";
 import { isFiller, speechWithWords, wordsAfterCut, type Word } from "./transcript.ts";
 
@@ -47,33 +47,28 @@ function usageCost(u: Usage, paidNow: boolean): Cost {
 
 const NO_SPEECH = "No speech was found in this video. A reel needs someone who speaks clearly, close to the phone.";
 
-/** Phrases for the second hearing: speech with a pause of 0.25 s or more on both sides. */
-function phrasesOf(speech: Range[], seconds: number): Range[] {
-  const out: Range[] = [];
-  for (const s of speech) { const l = out.at(-1); if (l && s.start - l.end < 0.25) l.end = s.end; else out.push({ ...s }); }
-  return out.map((s) => ({ start: Math.max(0, s.start - 0.15), end: Math.min(seconds, s.end + 0.15) }));
-}
-
 /**
  * "Hmm" is not a word: it gets no caption and no number, and where it stands alone its sound is cut out too.
- * A word whose time was lost gets a moment, because a word without any length would disappear with the pauses.
+ * Every other word lasts at least a moment, because a word without any length would disappear with the pauses.
  */
-export function onlyWords(all: SpokenWord[], speech: Range[], seconds: number): { words: SpokenWord[]; gone: Range[] } {
+export function onlyWords(all: Word[], speech: Range[], seconds: number): { words: Heard[]; gone: Range[] } {
   const words = all.filter((w) => !isFiller(w.text)).map((w, i) => {
     const start = Math.min(w.start, seconds - 0.1);
-    return { ...w, id: i + 1, ...(w.end > start && start === w.start ? {} : { start, end: start + 0.1 }) };
+    return { ...w, id: i + 1, start, end: Math.max(w.end, start + 0.1) };
   });
   return { words, gone: speechWithWords(speech, [], all, seconds).extraRemove };
 }
 
-type Options = { main: "odia" | "hindi"; keepAll?: boolean; photos?: string[]; wordsOnly?: boolean; stills?: boolean;
+type Options = { keepAll?: boolean; photos?: string[]; wordsOnly?: boolean; stills?: boolean;
   /** For the web app: music can be off and has its own folder, what does not fit is left out, and someone follows the progress. */
-  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener };
+  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener;
+  /** When Google is too busy to watch the video, go on without it instead of stopping. */
+  lookMayFail?: boolean };
 class Finished extends Error {}
 
 /** The whole way from a raw video to a finished reel in `dir`. */
 export async function makeReel(input: string, dir: string, assetsDir: string, o: Options) {
-  const { main, keepAll = false, listener } = o, name = path.basename(dir);
+  const { keepAll = false, listener } = o, name = path.basename(dir);
   const began = Date.now();
   const mock = process.env.MOCK_AI === "true";
   if (!mock) {
@@ -94,40 +89,31 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
   const assets = await readAssets(assetsDir, o.photos, o.musicDir);
   const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-"));
   try {
-    let spoken: SpokenWord[] = [], analysis!: Analysis, plan!: Plan;
+    let lines: Line[] = [], analysis!: Analysis, plan!: Plan;
     const { duration: seconds, hasAudio } = await probe(input);
     if (!hasAudio) throw new Plain("This video has no sound. A reel needs a video in which someone speaks.");
     listener?.step?.("listening", 0);
     const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech) => {
       console.log("1/5 Listening ...");
       const length = audio.length / 2 / 48000;
-      const t = await listenOnce(audio, chunks, cache, { mode: "verbatim", language: main === "hindi" ? "hi-IN" : "od-IN" }, speech);
-      if (!mock) cost({ service: "sarvam", what: "words and times", inr: t.costInr, paidNow: !t.fromCache });
-      if (!t.words.length) throw new Plain(NO_SPEECH);
+      const book = (what: string) => <T extends { costInr: number; fromCache: boolean }>(x: T) => { if (!mock) cost({ service: "sarvam", what, inr: x.costInr, paidNow: !x.fromCache }); return x; };
+      const words = listenOnce(audio, chunks, cache, speech).then(book("words and times")), again = mock ? null : translateOnce(audio, chunks, cache).then(book("second hearing"));
+      // Both are waited for. When one fails, the other one was still paid for and must be remembered.
+      await Promise.allSettled([words, again]);
+      const t = await words, second = (await again)?.text ?? "";
+      const { words: heard, gone: hum } = onlyWords(t.words, speech, length);
+      if (!heard.length) throw new Plain(NO_SPEECH);
 
-      console.log("2/5 Checking the language of each word ...");
+      console.log("2/5 Writing the English captions ...");
       listener?.step?.("languages", 0);
-      const phrases: Phrase[] = [];
-      const parts = phrasesOf(speech, length);
-      if (!mock) for (const part of parts) {
-        const p = await listenOnce(audio, [part], cache, { mode: "codemix", language: "unknown" }, speech, part);
-        phrases.push({ ...part, language: p.language, words: p.words });
-        cost({ service: "sarvam", what: "second hearing of a phrase", inr: p.costInr, paidNow: !p.fromCache });
-      }
-      if (mock) spoken = joinLanguages(t.words, mockHeard(t.words), []);
+      if (mock) lines = makeLines(heard, mockEnglish(heard));
       else {
-        const wav = wavPart(audio, { start: 0, end: length }), prompt = languagePrompt(t.words, main);
-        const heard = await paid(once(cache, hash("languages-1", wav, prompt), async () => {
-          const a = await askGemini({ what: "language of each word", schema: HeardWords, parts: [{ type: "audio", data: wav.toString("base64"), mime_type: "audio/wav" }, { type: "text", text: prompt }] });
-          // Checked before it is remembered, or every new try would get the same useless answer.
-          try { joinLanguages(t.words, a.value.words, phrases); } catch (e) { throw new Plain((e as Error).message, { usage: [a.usage] }); }
-          return a;
-        }));
-        cost(usageCost(heard.value.usage, !heard.fromCache));
-        spoken = joinLanguages(t.words, heard.value.value.words, phrases);
+        const shop = assets.brand.businessName;
+        const a = await paid(once(cache, hash("english-2", CAPTION_RULES, englishPrompt(heard, second, shop), process.env.CLAUDE_MODEL ?? ""), () => askEnglish(heard, second, shop)));
+        cost(usageCost(a.value.usage, !a.fromCache));
+        lines = makeLines(heard, a.value.value);
       }
-      const hum = onlyWords(spoken, speech, length);
-      spoken = hum.words;
+      const spoken = placeWords(lines, heard);
       if (!spoken.length) throw new Plain(NO_SPEECH);
 
       if (o.wordsOnly) { listWords(spoken); throw new Finished(`Words only. Cost: Rs ${costs.reduce((n, c) => n + c.inr, 0).toFixed(2)}`); }
@@ -137,27 +123,28 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       if (mock) analysis = mockAnalysis(spoken, assets.photos.length);
       else {
         const files = await Promise.all([input, ...assets.photos].map((f) => readFile(f)));
-        const a = await paid(once(cache, hash("analysis-1", ...files, JSON.stringify(spoken)), () => analyse(input, assets.photos, spoken, tmp)));
-        cost(usageCost(a.value.usage, !a.fromCache));
-        analysis = a.value.value;
+        const a = await orWithout(paid(once(cache, hash("analysis-2", ...files, JSON.stringify(spoken)), () => analyse(input, assets.photos, spoken, tmp))), !!o.lookMayFail);
+        if (a) cost(usageCost(a.value.usage, !a.fromCache)); else { notes.push(NOT_WATCHED); console.log(NOT_WATCHED); }
+        analysis = a?.value.value ?? NOTHING_SEEN;
       }
+      analysis = { ...analysis, weakTakes: wholePhrases(analysis.weakTakes, spoken) };
 
       console.log("4/5 Planning the edit ...");
       listener?.step?.("planning", 0);
       // The planner sees the words as they will be after the pauses are gone.
-      const all = keepOf(length, speech, spoken), last = Math.max(...spoken.map((w) => w.end));
-      // Something after the message is over: a sound, or a remark to someone else, that is not in the main transcript.
+      const all = keepOf(length, speech, heard), last = Math.max(...spoken.map((w) => w.end));
+      for (const l of lines) if (!l.words.length && heard[l.from - 1].start < last) notes.push(`No caption at ${heard[l.from - 1].start.toFixed(1)} s of the original video, because no words could be made out there.`);
+      // Something after the message is over: a sound that is not in the captions.
       const tail = !keepAll && all.at(-1)!.start > last + 0.8 ? [{ start: last + 0.3, end: length }] : [];
       if (tail.length) {
-        const extra = phrases.flatMap((p) => p.words).filter((w) => w.start > last + 0.8).map((w) => w.text).join(" ");
-        notes.push(`Cut out: a sound at ${all.at(-1)!.start.toFixed(1)} s, after the last word.${extra ? ` It sounded like "${extra}".` : ""}`);
+        notes.push(`Cut out: a sound at ${all.at(-1)!.start.toFixed(1)} s of the original video, after the last word.`);
         console.log(`${notes.at(-1)} Use --keep-all to bring it back.`);
       }
-      const kept = minus(all, [...hum.gone, ...tail]);
-      const numbered = wordsAfterCut(spoken, kept);
+      const kept = minus(all, [...hum, ...tail]);
+      const numbered = placeWords(lines, wordsAfterCut(heard, kept));
       if (numbered.length !== spoken.length) throw new Error("A word was lost while planning.");
       const planned = kept.reduce((n, k) => n + k.end - k.start, 0);
-      const scene = (remove: number[]): Scene & { order: number[] } => sceneFor(spoken, kept, removedRanges(analysis, spoken, remove), analysis, assets.photos.length, assets.brand);
+      const scene = (remove: number[]): Scene & { order: number[] } => sceneFor(lines, heard, minus(kept, removedRanges(analysis, spoken, remove)), analysis, assets.photos.length, assets.brand);
       const check = (p: Plan) => {
         const bad = p.removeWeakTakes.filter((n) => n > analysis.weakTakes.length || analysis.weakTakes[n - 1].sure < 0.8);
         if (bad.length) return [`removeWeakTakes: ${bad.join(", ")} not in the list or less than 80% sure.`];
@@ -181,13 +168,13 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
         notes.push(`Cut out: "${spoken.slice(t.fromWord - 1, t.toWord).map((w) => w.text).join(" ")}" (${t.kind}: ${t.reason})`);
         console.log(`${notes.at(-1)} Use --keep-all to bring it back.`);
       }
-      const gone = [...removedRanges(analysis, spoken, plan.removeWeakTakes), ...hum.gone, ...tail];
       listener?.step?.("cutting", 0);
-      return { ...t, words: spoken, extraRemove: gone };
+      return { ...t, words: heard, extraRemove: [...removedRanges(analysis, spoken, plan.removeWeakTakes), ...hum, ...tail] };
     });
     if (!cut.transcript) throw new Plain(NO_SPEECH);
 
-    const words = cut.words as SpokenWord[], order = words.map((w) => w.id);
+    // What was heard is cut first and gets its English after that, so no caption can fall into a pause that is gone.
+    const words = placeWords(lines, cut.words as Heard[]), order = words.map((w) => w.id);
     const keep = cut.report.kept.map((k) => ({ start: k.start, end: k.end }));
     let at = 0; const joins = keep.slice(0, -1).map((k) => at += k.end - k.start);
     const small = await probe(cut.output);
@@ -216,8 +203,8 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
 }
 
 function listWords(words: SpokenWord[]) {
-  console.log(`\nWords (${words.length}), CHECK = doubtful:`);
-  words.forEach((w, i) => console.log(`  ${String(i + 1).padStart(2)}  ${w.start.toFixed(2).padStart(6)}  ${w.language.padEnd(7)} ${w.doubt ? "CHECK" : "     "} ${w.text}${w.doubt ? `   <- ${w.doubt}` : ""}`));
+  console.log("\nCaptions, CHECK = doubtful:");
+  for (const p of Map.groupBy(words, (w) => w.phrase).values()) console.log(`  ${p[0].start.toFixed(2).padStart(6)}  ${p[0].doubt ? "CHECK" : "     "} ${p.map((w) => w.text).join(" ")}${p[0].doubt ? `   <- ${p[0].doubt}` : ""}`);
 }
 
 const round = (n: number) => Math.round(n * 10000) / 10000;
@@ -255,8 +242,8 @@ function afterCut(times: Range[], keep: Range[]): Range[] {
   }));
 }
 
-function sceneFor(spoken: SpokenWord[], kept: Range[], gone: Range[], a: Analysis, photos: number, brand: Scene["brand"]) {
-  const keep = minus(kept, gone), words = wordsAfterCut(spoken, keep);
+function sceneFor(lines: Line[], heard: Heard[], keep: Range[], a: Analysis, photos: number, brand: Scene["brand"]) {
+  const words = placeWords(lines, wordsAfterCut(heard, keep));
   let at = 0; const joins = keep.slice(0, -1).map((k) => at += k.end - k.start);
   return { words, order: words.map((w) => w.id), photos, brand, joins, seconds: keep.reduce((n, k) => n + k.end - k.start, 0), productVisible: afterCut(a.productVisible, keep) };
 }
@@ -269,7 +256,7 @@ export async function finishReel(dir: string, o: Pick<Options, "stills" | "fit" 
   const e = Edit.safeParse({ ...saved, plan: upgradePlan(saved.plan) });
   if (!e.success) throw new Error(`edit.json: ${z.prettifyError(e.error)}`);
   const texts = readWords(await readFile(path.join(dir, "words.txt"), "utf8"), state.words.length);
-  const words = state.words.map((w, i) => ({ ...w, text: texts[i], language: lettersOf(texts[i]) ?? w.language }));
+  const words = state.words.map((w, i) => ({ ...w, text: texts[i] }));
   const brand = await readBrand(path.join(root, state.assets));
   const { notes } = await renderReel({ root, dir, state, edit: e.data, words, brand, stills: o.stills, fit: o.fit, listener: o.listener });
   return { notes: [...state.notes ?? [], ...notes] };
@@ -280,9 +267,9 @@ async function main() {
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const { values: v, positionals } = parseArgs({ allowPositionals: true, options: {
     rerender: { type: "boolean" }, name: { type: "string" }, assets: { type: "string" }, "keep-all": { type: "boolean" },
-    language: { type: "string" }, photo: { type: "string", multiple: true }, "words-only": { type: "boolean" }, stills: { type: "boolean" } } });
+    photo: { type: "string", multiple: true }, "words-only": { type: "boolean" }, stills: { type: "boolean" } } });
   const clean = (t: string) => t.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "reel";
-  if (positionals.length !== 1) throw new Error('Use: npm run reel -- "test-clips/<file>" [--name <text>] [--assets <folder>] [--keep-all]\n       [--language hindi|odia] [--photo <file name>] [--words-only] [--stills]\n  or: npm run rerender -- <name> [--stills]');
+  if (positionals.length !== 1) throw new Error('Use: npm run reel -- "test-clips/<file>" [--name <text>] [--assets <folder>] [--keep-all]\n       [--photo <file name>] [--words-only] [--stills]\n  or: npm run rerender -- <name> [--stills]');
   if (v.rerender) {
     // Without keys a paid call is impossible, not just unlikely.
     for (const k of ["SARVAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
@@ -292,12 +279,11 @@ async function main() {
     console.log("Paid services used: none.");
     return;
   }
-  if (v.language && v.language !== "hindi" && v.language !== "odia") throw new Error("--language must be hindi or odia: the main language of the speaker.");
   const input = path.resolve(positionals[0]);
   if (!existsSync(input)) throw new Error(`File not found: ${positionals[0]} (put quotes around names with spaces)`);
   const name = clean(v.name ?? path.parse(input).name) + (process.env.MOCK_AI === "true" ? "-MOCK" : "");
   await makeReel(input, path.join(root, "out", name), path.resolve(v.assets ?? path.join(root, "test-assets")), {
-    keepAll: v["keep-all"], main: v.language === "hindi" ? "hindi" : "odia", photos: v.photo, wordsOnly: v["words-only"], stills: v.stills });
+    keepAll: v["keep-all"], photos: v.photo, wordsOnly: v["words-only"], stills: v.stills });
 }
 if (import.meta.main) main().catch((e) => {
   if (e instanceof Finished) { console.log(`\n${e.message}`); return; }

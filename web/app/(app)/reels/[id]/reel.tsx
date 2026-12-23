@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { button, card, cx, Notice, Spinner } from "@/components/ui.tsx";
 import { retryReel } from "@/lib/actions.ts";
 import type { Progress, ReelView } from "@/lib/view.ts";
+import { NOT_WATCHED } from "../../../../../shared/reels.ts";
 import { Fixes } from "./fixes.tsx";
 import { Player, type PlayerHandle } from "./player.tsx";
 import { Share } from "./share.tsx";
@@ -65,7 +66,7 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
             </div>
             {error && <Notice look="bad">{error}</Notice>}
           </section>)}
-        {r.sample && live.status === "done" && <Notice look="wait">This is a sample. The captions are example words, not what was really said.</Notice>}
+        {r.sample && live.status === "done" && <Notice look="wait"><strong>Free test, not a real reel.</strong> The captions are sample text, because the AI did not listen to your video. For real captions, start the editor with <strong>npm run worker</strong> and make a new reel.</Notice>}
       </div>
 
       {r.video ? (
@@ -77,7 +78,7 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
 
       <div className={cx("grid gap-4", right)}>
         {live.status === "done" && r.notes.length > 0 && (
-          <details className={cx(card, "px-5 py-1")}>
+          <details open={r.notes.includes(NOT_WATCHED)} className={cx(card, "px-5 py-1")}>
             <summary className="flex min-h-12 items-center font-title font-semibold">Good to know <span className="ml-2 rounded-full bg-paper px-2.5 py-0.5 font-sans text-sm font-medium text-soft">{r.notes.length}</span></summary>
             <ul className="grid list-disc gap-2 pb-4 pl-5 text-[15px] text-soft">{r.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
           </details>)}

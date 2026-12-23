@@ -2,12 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { cutVideo, PRESETS, type Settings } from "./cut.ts";
-import { renderCaptions } from "./captions.ts";
-import { writeFile } from "node:fs/promises";
-import { listenOnce } from "./listen.ts";
-import { makePages } from "../../shared/pages.ts";
 import type { Range } from "./ranges.ts";
-import type { Mode } from "./sarvam.ts";
 
 const root = path.join(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env.local");
@@ -16,7 +11,6 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const HELP = `Remove pauses and make a 1080x1920 video.
 
   npm run cut -- test-clips/<file> [options]
-  npm run captions -- test-clips/<file> [options]   also adds captions (uses Sarvam)
 
   --preset <gentle|normal|tight>  starting point (default normal)
   --min-silence <seconds>         only remove pauses longer than this (normal: 0.5)
@@ -28,12 +22,7 @@ const HELP = `Remove pauses and make a 1080x1920 video.
   --denoise <0-30>                noise reduction in dB, 0 turns it off (default 9)
   --loudness <LUFS>               target volume (default -16)
   --remove <start-end,...>        also remove these parts, in seconds, e.g. 3.2-4.5
-  --name <text>                   name of the output files
-
-Captions:
-  --language <auto|hindi|odia|english>   spoken language (default auto)
-  --script <english|native|exact>        caption letters (default english)
-                                         exact: own script, word for word, numbers as spoken`;
+  --name <text>                   name of the output files`;
 
 function number(name: string, text: string | undefined, fallback: number, min: number, max: number) {
   if (text === undefined || text === "") return fallback;
@@ -54,7 +43,7 @@ async function main() {
   const text = { type: "string" } as const;
   const { values: v, positionals } = parseArgs({ allowPositionals: true, options: {
     preset: text, "min-silence": text, padding: text, "speech-threshold": text, "noise-level": text,
-    "noise-margin": text, denoise: text, language: text, script: text, captions: { type: "boolean" }, punch: text, loudness: text, remove: text, name: text, help: { type: "boolean" },
+    "noise-margin": text, denoise: text, punch: text, loudness: text, remove: text, name: text, help: { type: "boolean" },
   } });
   if (v.help || positionals.length !== 1) { console.log(HELP); process.exitCode = v.help ? 0 : 1; return; }
   const input = path.resolve(positionals[0]);
@@ -77,23 +66,11 @@ async function main() {
     denoise: number("--denoise", v.denoise, base.denoise, 0, 30),
     loudness: number("--loudness", v.loudness, base.loudness, -30, -9),
   };
-  const stem = (v.name ?? `${path.parse(input).name}-${presetName}${v.captions && process.env.MOCK_AI === "true" ? "-MOCK" : ""}`)
+  const stem = (v.name ?? `${path.parse(input).name}-${presetName}`)
     .normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "video";
 
-  const languages: Record<string, string> = { auto: "unknown", hindi: "hi-IN", odia: "od-IN", english: "en-IN" };
-  const language = languages[v.language ?? "auto"];
-  if (!language) throw new Error("--language must be auto, hindi, odia or english.");
-  const script = v.script ?? "english";
-  const mode = ({ english: "translit", native: "codemix", exact: "verbatim" } as Record<string, Mode>)[script];
-  if (!mode) throw new Error("--script must be english, native or exact.");
-  const mock = process.env.MOCK_AI === "true";
-  if (v.captions && !mock && !process.env.SARVAM_API_KEY)
-    throw new Error("No Sarvam key found. Put SARVAM_API_KEY in .env.local, or set MOCK_AI=true to try with sample words.");
-
   console.log(`Working on ${path.basename(input)} (${presetName}) ...`);
-  const { report: r, output, voice, transcript, words, frames } = await cutVideo(input, path.join(root, "out", stem), settings, extraRanges(v.remove),
-    v.captions ? (audio, chunks, speech) => listenOnce(audio, chunks, path.join(root, "out/cache"),
-      { mode, language }, speech) : undefined);
+  const { report: r, output, voice } = await cutVideo(input, path.join(root, "out", stem), settings, extraRanges(v.remove));
   if (r.sound.noisyClip) console.log("Note: the room is almost as loud as the voice, so cuts are extra careful.");
   const s = (n: number) => n.toFixed(2) + " s";
   if (voice.speech.length === 0) console.log("Note: no speech was found, so nothing was removed as a pause.");
@@ -102,17 +79,6 @@ async function main() {
   console.log(`\nRemoved ${r.removed.length} part(s):`);
   for (const x of r.removed) console.log(`  ${s(x.start).padStart(9)}  to ${s(x.end).padStart(9)}   (${s(x.length)})`);
   console.log(`\nTook ${s(r.processingSeconds)}\nVideo:   ${path.relative(process.cwd(), output)}\nDetails: ${path.relative(process.cwd(), output.replace(/mp4$/, "json"))}`);
-  if (!v.captions) return;
-
-  const started = performance.now();
-  if (!transcript || words.length === 0) { console.log("\nNo words were found, so there are no captions."); return; }
-  const base2 = path.join(root, "out", `${stem}-captions`);
-  await writeFile(`${base2}.json`, JSON.stringify({ ...transcript, wordsAfterCut: words }, null, 2) + "\n");
-  await renderCaptions({ video: output, frames, pages: makePages(words), output: `${base2}.mp4` });
-  const paid = mock ? "sample words, not what was said" : "fromCache" in transcript && transcript.fromCache
-    ? "saved transcript, Rs 0" : `Sarvam, about Rs ${transcript.costInr.toFixed(2)}`;
-  console.log(`\nCaptions: ${words.length} words (${paid})\n  ${words.map((w) => w.text).join(" ")}`);
-  console.log(`Took ${s((performance.now() - started) / 1000)} more\nVideo:   ${path.relative(process.cwd(), base2)}.mp4`);
 }
 
 main().catch((e) => { console.error(`\nStopped: ${e instanceof Error ? e.message : e}`); process.exitCode = 1; });

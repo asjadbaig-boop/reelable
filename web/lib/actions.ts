@@ -29,7 +29,7 @@ export async function logout() {
   redirect("/login");
 }
 
-const Business = z.object({ id: z.uuid().nullable(), name: z.string().trim().min(1).max(80), phone: Details.shape.phone, language: z.enum(["hindi", "odia"]), logoKey: z.string().max(200).nullable() });
+const Business = z.object({ id: z.uuid().nullable(), name: z.string().trim().min(1).max(80), phone: Details.shape.phone, logoKey: z.string().max(200).nullable() });
 
 export async function saveBusiness(input: z.input<typeof Business>): Promise<Result> {
   const { id: my, db } = await me(), { data: b } = Business.safeParse(input);
@@ -38,7 +38,7 @@ export async function saveBusiness(input: z.input<typeof Business>): Promise<Res
     const size = b.logoKey.startsWith(`${my}/businesses/`) ? await storage().size(b.logoKey) : null;
     if (!size || size > LIMITS.pictureBytes) return { error: "The logo did not arrive. Please choose it again." };
   }
-  const row = { name: b.name, phone: b.phone, language: b.language, logo_key: b.logoKey };
+  const row = { name: b.name, phone: b.phone, logo_key: b.logoKey };
   const before = b.id && (await db.from("businesses").select("logo_key").eq("id", b.id).maybeSingle()).data;
   if (b.id && !before) return { error: "This business was not found." };
   const { error } = b.id ? await db.from("businesses").update(row).eq("id", b.id) : await db.from("businesses").insert(row);

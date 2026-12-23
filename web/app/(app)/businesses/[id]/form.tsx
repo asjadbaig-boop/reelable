@@ -5,13 +5,12 @@ import { Picker } from "@/components/files.tsx";
 import { Bar, button, card, cx, Field, input, Notice, Spinner } from "@/components/ui.tsx";
 import { deleteBusiness, saveBusiness, type Result } from "@/lib/actions.ts";
 import { complaint, sendFile } from "@/lib/draft.ts";
-import { LANGUAGES, type Speaker } from "../../../../../shared/reels.ts";
 
 type Logo = { preview: string; key: string | null; part: number | null };
 const NO_ANSWER: Result = { error: "No answer from the server. Please try again." };
 
-export function BusinessForm(b: { id: string | null; name: string; phone: string; language: Speaker; logoKey: string | null; logo: string | null }) {
-  const [name, setName] = useState(b.name), [phone, setPhone] = useState(b.phone), [language, setLanguage] = useState(b.language);
+export function BusinessForm(b: { id: string | null; name: string; phone: string; logoKey: string | null; logo: string | null }) {
+  const [name, setName] = useState(b.name), [phone, setPhone] = useState(b.phone);
   const [logo, setLogo] = useState<Logo | null>(b.logo ? { preview: b.logo, key: b.logoKey, part: null } : null), [logoError, setLogoError] = useState("");
   const [result, setResult] = useState<Result>({}), [busy, start] = useTransition(), [sure, setSure] = useState(false), stop = useRef<AbortController>(null);
   useEffect(() => () => stop.current?.abort(), []);
@@ -29,7 +28,7 @@ export function BusinessForm(b: { id: string | null; name: string; phone: string
     } catch (e) { if (!mine.signal.aborted) { setLogo(null); setLogoError(e instanceof Error ? e.message : String(e)); } }
   };
   // After a success the server opens the list, so nothing comes back from these two.
-  const save = () => start(async () => setResult(name.trim() ? await saveBusiness({ id: b.id, name, phone, language, logoKey: logo?.key ?? null }).catch(notMoved) ?? {} : { error: "Please enter the name of the business." }));
+  const save = () => start(async () => setResult(name.trim() ? await saveBusiness({ id: b.id, name, phone, logoKey: logo?.key ?? null }).catch(notMoved) ?? {} : { error: "Please enter the name of the business." }));
   const remove = () => start(async () => setResult(await deleteBusiness(b.id!).catch(notMoved) ?? {}));
 
   return (
@@ -46,13 +45,6 @@ export function BusinessForm(b: { id: string | null; name: string; phone: string
             </div>)}
           <Picker id="logo" accept="image/png,image/jpeg,image/webp" onFiles={choose} invalid={!!logoError} className="min-h-14"><ImagePlus aria-hidden className="size-5 text-accent" /><span className="font-medium">{logo ? "Choose another logo" : "Choose a logo"}</span></Picker>
           {logoError ? <p role="alert" className="text-sm font-medium text-bad">{logoError}</p> : <p className="text-sm text-soft">PNG with a clear background looks best.</p>}
-        </div>
-        <div className="grid gap-2">
-          <p id="language" className="text-[15px] font-medium">Main language in the videos</p>
-          <div role="radiogroup" aria-labelledby="language" className="grid grid-cols-2 gap-2">
-            {(Object.keys(LANGUAGES) as Speaker[]).map((l) => (
-              <label key={l} className={cx("grid min-h-12 cursor-pointer place-items-center rounded-2xl border text-[15px] transition has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent", language === l ? "border-accent bg-accent-pale font-semibold text-accent-deep" : "border-line hover:border-field")}><input type="radio" name="language" checked={language === l} onChange={() => setLanguage(l)} className="sr-only" />{LANGUAGES[l]}</label>))}
-          </div>
         </div>
       </div>
       {result.error && !busy && <Notice look="bad">{result.error}</Notice>}

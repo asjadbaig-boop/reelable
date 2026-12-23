@@ -1,14 +1,14 @@
 // The reel that is being put together, with its uploads. It lives outside the pages, so uploads go on while you look around in the app.
 "use client";
 import { useSyncExternalStore } from "react";
-import type { Details, Speaker } from "../../shared/reels.ts";
+import type { Details } from "../../shared/reels.ts";
 import { endingOf, LIMITS } from "../../shared/reels.ts";
 import { PART_BYTES } from "../../shared/storage.ts";
 import { Refused, sendParts } from "./send.ts";
 
 export type Kind = "raw" | "photo" | "logo" | "business";
 export type Upload = { id: string; kind: Kind; name: string; size: number; preview: string; state: "sending" | "stuck" | "done"; sent: number; key: string; error: string };
-export type Fields = Details & { businessId: string | null; keepBusiness: boolean; language: Speaker; music: boolean; template: "new_arrival" };
+export type Fields = Details & { businessId: string | null; keepBusiness: boolean; music: boolean; template: "new_arrival" };
 export type Draft = {
   fields: Fields; uploads: Upload[];
   /** The user has pressed "Make my reel". It is sent by itself when the last upload is done. */
@@ -16,7 +16,7 @@ export type Draft = {
   /** The number of the reel after it was sent. */
   sent: string | null;
 };
-const EMPTY: Draft = { fields: { businessId: null, keepBusiness: true, businessName: "", phone: "", price: "", offer: "", language: "hindi", music: true, template: "new_arrival" }, uploads: [], pressed: false, sending: false, error: "", sent: null };
+const EMPTY: Draft = { fields: { businessId: null, keepBusiness: true, businessName: "", phone: "", price: "", offer: "", music: true, template: "new_arrival" }, uploads: [], pressed: false, sending: false, error: "", sent: null };
 
 export async function api<T>(path: string, method: string, body: unknown): Promise<T> {
   let r: Response;
@@ -143,7 +143,7 @@ async function send() {
     const id = await reel!;
     const saved = await api<{ businessId: string | null }>(`/api/reels/${id}`, "PUT", { ...f, businessId, rawKey: raw.key, logoKey: businessId ? null : all.find((u) => u.kind === "logo")?.key ?? null, photoKeys: all.filter((u) => u.kind === "photo").map((u) => u.key) });
     // The next reel is most likely for the same business.
-    clear(); change({ ...EMPTY, fields: { ...EMPTY.fields, businessId: saved.businessId, businessName: f.businessName, phone: f.phone, language: f.language }, sent: id });
+    clear(); change({ ...EMPTY, fields: { ...EMPTY.fields, businessId: saved.businessId, businessName: f.businessName, phone: f.phone }, sent: id });
   } catch (e) { change({ sending: false, pressed: false, error: e instanceof Error ? e.message : String(e) }); }
 }
 function clear() {

@@ -8,9 +8,6 @@ const text = (max: number) => z.string().trim().max(max).default("");
 export const Details = z.object({ businessName: text(80), phone: text(40), price: text(40), offer: text(80) });
 export type Details = z.infer<typeof Details>;
 
-export const LANGUAGES = { hindi: "Hindi", odia: "Odia" } as const;
-export type Speaker = keyof typeof LANGUAGES;
-
 /** `ready: false` = shown as "coming soon". The other two templates are Phase 6. */
 export const TEMPLATES = [
   { id: "new_arrival", name: "New arrival", about: "Product, price and offer", ready: true },
@@ -21,12 +18,13 @@ export const TEMPLATES = [
 /** Every step with its share of the progress bar and its usual time in seconds, measured with a 30 second clip. */
 export const STEPS = {
   files: { label: "Getting your files", from: 0, to: 4, seconds: 5 },
-  listening: { label: "Listening to every word", from: 4, to: 14, seconds: 10 },
-  languages: { label: "Checking the language of each word", from: 14, to: 32, seconds: 22 },
-  watching: { label: "Watching the video", from: 32, to: 48, seconds: 18 },
-  planning: { label: "Planning the edit", from: 48, to: 56, seconds: 12 },
-  cutting: { label: "Cutting out the pauses", from: 56, to: 65, seconds: 10 },
-  drawing: { label: "Drawing captions and graphics", from: 65, to: 92, seconds: 35 },
+  listening: { label: "Listening to every word", from: 4, to: 16, seconds: 11 },
+  // An older name, which a worker that is already running still knows.
+  languages: { label: "Writing the English captions", from: 16, to: 26, seconds: 9 },
+  watching: { label: "Watching the video", from: 26, to: 44, seconds: 20 },
+  planning: { label: "Planning the edit", from: 44, to: 54, seconds: 11 },
+  cutting: { label: "Cutting out the pauses", from: 54, to: 63, seconds: 8 },
+  drawing: { label: "Drawing captions and graphics", from: 63, to: 92, seconds: 35 },
   saving: { label: "Saving your reel", from: 92, to: 100, seconds: 10 },
 } as const;
 export type Step = keyof typeof STEPS;
@@ -53,16 +51,19 @@ export function endingOf(kind: keyof typeof KINDS, name: string, type: string): 
 }
 export const typeOf = (ending: string): string => ({ ...VIDEO, ...PICTURE } as Record<string, string>)[ending] ?? "application/octet-stream";
 
+/** The one note that everybody must see: with it, the notes on the page are open from the start. */
+export const NOT_WATCHED = "Google's Gemini was too busy to watch this video, so the reel was made without that check. Please look closely: if you said a sentence twice, both are still in it, and a graphic may cover something that you hold up.";
+
 export type Status = "uploading" | "queued" | "working" | "done" | "failed";
 /** One line of the table `reels`. */
 export type Reel = {
   id: string; owner_id: string; business_id: string | null; business_name: string; phone: string; price: string; offer: string;
-  language: Speaker; template: string; music_on: boolean;
+  template: string; music_on: boolean;
   raw_key: string | null; logo_key: string | null; photo_keys: string[]; cut_key: string | null; before_key: string | null; reel_key: string | null; thumb_key: string | null;
   files_deleted_at: string | null; status: Status; job: "full" | "rerender"; step: Step | ""; progress: number; attempts: number; claim: string | null;
   submitted_at: string | null; finished_at: string | null; error: string; state: unknown; edit: unknown; texts: string[]; notes: string[]; music_credit: string;
   video_seconds: number | null; work_seconds: number | null; created_at: string;
 };
 
-/** One word on the reel page. `text` is the corrected text, `was` what the services heard. */
-export type CaptionWord = { text: string; was: string; start: number; end: number; language: "odia" | "hindi" | "english"; doubt: string; afterPause?: boolean };
+/** One word on the reel page. `text` is the corrected text, `was` what the AI wrote. */
+export type CaptionWord = { text: string; was: string; start: number; end: number; doubt: string; afterPause?: boolean; phrase?: number };

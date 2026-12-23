@@ -6,6 +6,8 @@ import { after, before, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { Brand, type Plan } from "../../shared/plan.ts";
+import { NOTHING_SEEN, orWithout } from "../src/analyse.ts";
+import { askEnglish, type Heard } from "../src/captions.ts";
 import { askGemini, busyAt } from "../src/gemini.ts";
 import { askPlan } from "../src/planner.ts";
 import { explain, type Plain } from "../src/plain.ts";
@@ -62,6 +64,11 @@ test("Gemini: both models busy stops after two questions", async () => {
   answers = [[503, { error: "too many people" }], [429, {}]];
   await assert.rejects(ask, (e: Plain) => /503.*too many people[^]*429/.test(e.message) && explain(e).retryIn && !explain(e).text.includes("503")); assert.deepEqual(asked(), [MAIN, BACKUP]);
 });
+test("Gemini: when both models are busy the work can go on without the answer, but never after another mistake", async () => {
+  answers = [[503, {}], [503, {}]]; assert.equal(await orWithout(ask(), true), null);
+  answers = [[503, {}], [503, {}]]; await assert.rejects(orWithout(ask(), false), /too busy/);
+  answers = [[400, { error: "bad" }]]; await assert.rejects(orWithout(ask(), true), /400/);
+});
 test("Gemini silent: after the limit the backup is asked", async () => {
   answers = [[200, [...waiting, 3000]], [200, gemini({ a: 4 })]];
   const began = Date.now(), r = await ask();
@@ -92,11 +99,27 @@ test("Gemini: wrong settings are refused before anything is asked", async () => 
   assert.equal(seen.length, 0);
 });
 
-const good: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [], showcases: [], offerStrips: [], heroWords: [], zooms: [], highlightWords: [1], callToAction: "DM us to order", reason: "ok" };
 const claude = (v: unknown, stop = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "x", stop_reason: stop,
   content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }], usage: { input_tokens: 100, output_tokens: 50 } });
+const heard: Heard[] = ["हेलो", "यह", "नया", "है"].map((text, i) => ({ id: i + 1, text, start: i, end: i + 0.5 }));
+const caption = (from: number, to: number, english: string) => ({ from, to, english, spokenInEnglish: false, sure: 1, heard: "", note: "" });
+test("Claude writes the English from both hearings; an answer that leaves out words is refused with its cost", async () => {
+  answers = [[200, claude({ captions: [caption(1, 1, "Hello"), caption(2, 4, "this is new")] })]];
+  const r = await askEnglish(heard, "Hello, this is new.", "Rani Silk"), q = JSON.stringify(seen[0].body);
+  assert.deepEqual([r.value.map((c) => c.english), r.usage.inputTokens], [["Hello", "this is new"], 100]);
+  for (const t of ["हेलो", "Hello, this is new.", "Rani Silk", "word for word"]) assert.ok(q.includes(t), t);
+  for (const [bad, why] of [[claude({ captions: [] }), /only 0 of 4/], [claude("{"), /not JSON/], [claude({ captions: [caption(1, 4, "Hello")] }, "max_tokens"), /stopped early/]] as const) {
+    answers = [[200, bad]]; await assert.rejects(askEnglish(heard, "", ""), (e: Plain) => why.test(e.message) && e.usage.length === 1 && explain(e).retryIn === null);
+  }
+});
+
+const good: Plan = { hook: { show: "offer", fromWord: 1, toWord: 1, kickerFrom: 0, kickerTo: 0 }, removeWeakTakes: [], showcases: [], offerStrips: [], heroWords: [], zooms: [], highlightWords: [1], callToAction: "DM us to order", reason: "ok" };
 const input = { words: [{ text: "a", start: 0, end: 1 }], seconds: 1, brand: Brand.parse({}), photos: 0,
   analysis: { summary: "", hook: { fromWord: 1, toWord: 1, reason: "" }, weakTakes: [], productVisible: [], highlightWords: [], photos: [], concerns: [] } };
+test("Claude: a plan can also be made when nobody could watch the video", async () => {
+  answers = [[200, claude(good)]]; await askPlan({ ...input, analysis: NOTHING_SEEN }, () => []);
+  assert.match(JSON.stringify(seen[0].body.messages), /could not be watched/);
+});
 test("Claude: a refused plan gets one retry with the reasons", async () => {
   answers = [[200, claude({ ...good, reason: "bad" })], [200, claude(good)]];
   const r = await askPlan(input, (p) => p.reason === "bad" ? ["the card is too long"] : []);

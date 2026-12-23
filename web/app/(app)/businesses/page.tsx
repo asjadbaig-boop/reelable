@@ -5,12 +5,11 @@ import { button, card, cx, Empty } from "@/components/ui.tsx";
 import { logout } from "@/lib/actions.ts";
 import { viewLink } from "@/lib/files.ts";
 import { me, must } from "@/lib/session.ts";
-import { LANGUAGES, type Speaker } from "../../../../shared/reels.ts";
 
 export const metadata: Metadata = { title: "Businesses" };
 
 export default async function Businesses() {
-  const { db, email } = await me(), rows = await must("list your businesses", db.from("businesses").select("id, name, phone, language, logo_key").order("name"));
+  const { db, email } = await me(), rows = await must("list your businesses", db.from("businesses").select("id, name, phone, logo_key").order("name"));
   const all = await Promise.all(rows.map(async (b) => ({ ...b, logo: await viewLink(b.logo_key) })));
   return (
     <div className="mx-auto grid max-w-2xl gap-6">
@@ -24,7 +23,7 @@ export default async function Businesses() {
             <li key={b.id}>
               <Link href={`/businesses/${b.id}`} className="flex min-h-20 items-center gap-4 px-4 py-3 transition hover:bg-paper md:px-5">
                 <span className="grid size-13 shrink-0 place-items-center overflow-hidden rounded-2xl border border-line bg-white text-soft">{b.logo ? <img src={b.logo} alt="" className="size-full object-contain p-1" /> : <Store aria-hidden className="size-6" />}</span>
-                <span className="min-w-0 grow"><span className="block truncate font-semibold">{b.name}</span><span className="block truncate text-sm text-soft">{[b.phone, LANGUAGES[b.language as Speaker]].filter(Boolean).join(" · ")}</span></span>
+                <span className="min-w-0 grow"><span className="block truncate font-semibold">{b.name}</span>{b.phone && <span className="block truncate text-sm text-soft">{b.phone}</span>}</span>
                 <ChevronRight aria-hidden className="size-5 shrink-0 text-field" />
               </Link>
             </li>))}

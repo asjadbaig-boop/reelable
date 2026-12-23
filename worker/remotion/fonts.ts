@@ -7,7 +7,7 @@ import devanagari800 from "@fontsource/poppins/files/poppins-devanagari-800-norm
 import oriya600 from "@fontsource/noto-sans-oriya/files/noto-sans-oriya-oriya-600-normal.woff2";
 import oriya800 from "@fontsource/noto-sans-oriya/files/noto-sans-oriya-oriya-800-normal.woff2";
 
-// Poppins was drawn for Latin and Devanagari together, so English and Hindi match. Odia comes from Noto Sans.
+// The captions are English. The Indian letters are for what the owner types, such as the name of the shop, and for older reels.
 // One name per file. The browser picks, letter by letter, the first font that has the letter.
 export type Weight = 600 | 800;
 const FILES: [string, Weight, string][] = [

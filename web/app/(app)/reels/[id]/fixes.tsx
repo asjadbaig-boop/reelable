@@ -12,9 +12,11 @@ const FIELDS = [["price", "Price", 40], ["offer", "Offer", 80], ["businessName",
 
 export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionWord[]; onPlay: (from: number, to: number) => void }) {
   const [texts, setTexts] = useState(() => words.map((w) => w.text)), [details, setDetails] = useState<Details>(reel.details), [error, setError] = useState(""), [saving, start] = useTransition();
-  // The lines as they were when the page was opened, so nothing jumps while you type.
-  const lines = useMemo(() => makePages(words.map((w, i) => ({ ...w, i }))), [words]);
-  const doubts = words.filter((w, i) => w.doubt && texts[i] === w.was).length;
+  // The lines as they were when the page was opened, so nothing jumps while you type. `place`: the phrase, or in older reels the word, that a doubt is about.
+  const { all, lines, ends } = useMemo(() => { const all = words.map((w, i) => ({ ...w, i, place: w.phrase ?? -i - 1 })); return { all, lines: makePages(all), ends: new Map(all.map((w) => [w.place, w.i])) }; }, [words]);
+  // A place counts as checked as soon as one of its words was changed.
+  const checked = new Set(all.filter((w) => texts[w.i].trim() !== w.was).map((w) => w.place)), unsure = (w: (typeof all)[number]) => !!w.doubt && !checked.has(w.place);
+  const doubts = new Set(all.filter(unsure).map((w) => w.place)).size;
   const changed = texts.filter((t, i) => t.trim() !== words[i].text).length + FIELDS.filter(([k]) => details[k].trim() !== reel.details[k]).length;
   const save = () => start(async () => { const a = await fixReel({ id: reel.id, texts, ...details }).catch(() => ({ error: "No answer from the server. Please try again." })); setError(a.error ?? ""); });
 
@@ -29,19 +31,20 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
       <p className="-mt-3 text-sm text-soft">Shown exactly as you type it. An empty field is hidden in the reel.</p>
 
       <div className="grid gap-3">
-        <div><h3 className="text-base">Captions</h3><p className="mt-0.5 text-sm text-soft">Tap a word to change it. Write each word in the language it was spoken in. An empty word is hidden.</p></div>
-        {doubts > 0 && <Notice look="wait">{doubts === 1 ? "One word is" : `${doubts} words are`} marked. Please listen and check {doubts === 1 ? "it" : "them"}.</Notice>}
+        <div><h3 className="text-base">Captions</h3><p className="mt-0.5 text-sm text-soft">In English, also where you spoke another language. Tap a word to change it. An empty word is hidden.</p></div>
+        {doubts > 0 && <Notice look="wait">{doubts === 1 ? "One place is" : `${doubts} places are`} marked. Please listen and check {doubts === 1 ? "it" : "them"}.</Notice>}
         <ol className="grid divide-y divide-line">
           {lines.map((line) => (
             <li key={line.words[0].i} className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2 py-2">
               <button type="button" onClick={() => onPlay(line.start, line.words.at(-1)!.end)} aria-label={`Play this line, at ${clock(line.start)}`} className="grid min-h-11 place-items-center rounded-xl text-accent hover:bg-accent-pale"><span className="grid justify-items-center"><Play aria-hidden className="size-4 fill-current" /><span className="text-xs font-medium tabular-nums text-soft">{clock(line.start)}</span></span></button>
               <div>
-                <div className="flex flex-wrap gap-1.5">{line.words.map((w) => <WordField key={w.i} word={w} text={texts[w.i]} no={w.i + 1} onChange={(t) => setTexts(texts.map((x, i) => i === w.i ? t : x))} />)}</div>
+                <div className="flex flex-wrap gap-1.5">{line.words.map((w) => <WordField key={w.i} word={w} text={texts[w.i]} no={w.i + 1} unsure={unsure(w)} onChange={(t) => setTexts(texts.map((x, i) => i === w.i ? t : x))} />)}</div>
                 {line.words.map((w) => {
                   const other = texts[w.i].trim() !== w.was;
-                  return (other || w.doubt) && (
+                  return (other || (unsure(w) && ends.get(w.place) === w.i)) && (
                     <p key={w.i} className={cx("mt-1.5 flex flex-wrap items-center gap-x-2 text-sm wrap-anywhere", other ? "text-soft" : "text-wait")}>
-                      {other ? <>Heard: {w.was}<button type="button" onClick={() => setTexts(texts.map((x, i) => i === w.i ? w.was : x))} className="-my-1.5 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 font-semibold text-accent"><RotateCcw aria-hidden className="size-3.5" />Undo</button></> : <>Check "{w.was}": {w.doubt}</>}
+                      {other ? <>Before: {w.was}<button type="button" onClick={() => setTexts(texts.map((x, i) => i === w.i ? w.was : x))} className="-my-1.5 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 font-semibold text-accent"><RotateCcw aria-hidden className="size-3.5" />Undo</button></>
+                        : w.phrase ? <>Please check. {w.doubt}</> : <>Check "{w.was}": {w.doubt}</>}
                     </p>);
                 })}
               </div>
@@ -58,8 +61,8 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
 }
 
 /** One word, as wide as its text. The phone must not "correct" it. */
-function WordField({ word: w, text, no, onChange }: { word: CaptionWord; text: string; no: number; onChange: (text: string) => void }) {
-  const look = !text.trim() ? "border-dashed border-field bg-paper" : text !== w.text ? "border-accent bg-accent-pale" : w.doubt && text === w.was ? "border-wait bg-wait-pale" : "border-line bg-paper";
+function WordField({ word: w, text, no, unsure, onChange }: { word: CaptionWord; text: string; no: number; unsure: boolean; onChange: (text: string) => void }) {
+  const look = !text.trim() ? "border-dashed border-field bg-paper" : text !== w.text ? "border-accent bg-accent-pale" : unsure ? "border-wait bg-wait-pale" : "border-line bg-paper";
   return (
     <span className={cx("relative inline-grid min-h-11 min-w-11 max-w-full items-center rounded-xl border focus-within:border-accent focus-within:outline-2 focus-within:outline-accent/30", look)}>
       <span aria-hidden className="invisible col-start-1 row-start-1 truncate whitespace-pre px-3 text-base">{text || "hidden"}</span>
