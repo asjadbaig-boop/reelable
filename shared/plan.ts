@@ -10,14 +10,13 @@ export type Brand = z.infer<typeof Brand>;
 const wordNo = z.int().min(1);
 const words = { fromWord: wordNo, toWord: wordNo };
 
-/** Gemini: what is in the video. */
+/** What is in the video, seen by Gemini or, when Google is busy, by Claude. */
 export const Analysis = z.object({
   summary: z.string(),
-  hook: z.object({ ...words, reason: z.string() }),
   weakTakes: z.array(z.object({ ...words, kind: z.enum(["repeat", "mistake", "weak"]), reason: z.string(), sure: z.number().min(0).max(1) })),
   productVisible: z.array(z.object({ start: z.number(), end: z.number(), what: z.string() })),
-  highlightWords: z.array(wordNo),
-  photos: z.array(z.object({ photo: z.int().min(1), description: z.string() })),
+  /** `match`: does the photo show what the video is about? */
+  photos: z.array(z.object({ photo: z.int().min(1), shows: z.string(), match: z.enum(["yes", "no", "unclear"]), why: z.string() })),
   concerns: z.array(z.string()),
 });
 export type Analysis = z.infer<typeof Analysis>;

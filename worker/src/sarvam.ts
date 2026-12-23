@@ -60,12 +60,18 @@ async function callOnce(wav: Buffer, ask: Record<string, string>) {
   }
 }
 
+/** Every piece of the sound, three at the same time, so a long video does not take three times as long. */
+async function eachPart<T>(chunks: Range[], work: (c: Range) => Promise<T>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < chunks.length; i += 3) out.push(...await Promise.all(chunks.slice(i, i + 3).map(work)));
+  return out;
+}
+
 export async function transcribe(audio: Float32Array, chunks: Range[]): Promise<Transcript> {
-  const words: Word[] = [], texts: string[] = [];
+  const words: Word[] = [], texts: string[] = [], answers = await eachPart(chunks, (c) => callOnce(wavPart(audio, c), ASK));
   let language: string | null = null;
-  for (const c of chunks) {
-    const r = await callOnce(wavPart(audio, c), ASK);
-    const timed = r.words ?? [];
+  for (const [i, c] of chunks.entries()) {
+    const r = answers[i], timed = r.words ?? [];
     if (r.transcript.trim() && timed.length === 0) throw new Plain("Sarvam, the speech service, sent words without their times. Try again in a few minutes.");
     for (const w of fillMissingTimes(timed, c.end - c.start))
       if (w.text.trim()) words.push({ text: w.text.trim(), start: w.start + c.start, end: w.end + c.start });
@@ -75,11 +81,11 @@ export async function transcribe(audio: Float32Array, chunks: Range[]): Promise<
   return { words, text: texts.join(" "), language, model: speechModel(), costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)) };
 }
 
-/** What was said, translated by Sarvam itself. Only used to find words that were heard in another way. */
-export async function translate(audio: Float32Array, chunks: Range[]): Promise<{ text: string; costInr: number }> {
-  const texts: string[] = [];
-  for (const c of chunks) texts.push((await callOnce(wavPart(audio, c), ASK_ENGLISH)).transcript.trim());
-  return { text: texts.join(" ").trim(), costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)) };
+/** What was said, translated by Sarvam itself. Used to find words that were heard in another way, and as the captions when Claude has no room.
+ *  `parts`: each piece of the sound with its start. Missing in answers saved before Phase 6. */
+export async function translate(audio: Float32Array, chunks: Range[]): Promise<{ text: string; parts?: { start: number; text: string }[]; costInr: number }> {
+  const parts = await eachPart(chunks, async (c) => ({ start: c.start, text: (await callOnce(wavPart(audio, c), ASK_ENGLISH)).transcript.trim() }));
+  return { text: parts.map((p) => p.text).join(" ").trim(), parts, costInr: sarvamCostInr(chunks.map((c) => c.end - c.start)) };
 }
 
 /** Free stand-in for building and testing: something is "said" wherever someone speaks. */

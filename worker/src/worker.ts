@@ -13,7 +13,7 @@ import { openStorage } from "../../shared/storage.ts";
 import { saveJson } from "./assets.ts";
 import { writeWords } from "./captions.ts";
 import { endJob, settingsFor, TMP, type Order, type Report } from "./job.ts";
-import { explain, Plain, type Cost } from "./plain.ts";
+import { explain, listTimes, Plain, stopwatch, type Cost } from "./plain.ts";
 import type { State } from "./reel.ts";
 
 const root = path.join(import.meta.dirname, "../..");
@@ -122,7 +122,8 @@ async function make(reel: Reel, stop: AbortController) {
 
   // How far it is. Steps that cannot say so move on slowly by themselves, because a bar that stands still looks broken.
   let step: Step = "files", part = 0, since = Date.now(), shown = 0, over = false;
-  const go = (s: Step, p = 0) => { if (s !== step) { step = s; since = Date.now(); say(STEPS[s].label); } part = p; };
+  const watch = stopwatch<Step>("files");
+  const go = (s: Step, p = 0) => { if (s !== step) { step = s; since = Date.now(); watch.to(s); say(STEPS[s].label); } part = p; };
   const progress = () => shown = Math.max(shown, percent(step, part || 1 - Math.exp((since - Date.now()) / 1000 / STEPS[step].seconds), reel.job));
   const beats = (async () => {
     while (!over) {
@@ -142,12 +143,13 @@ async function make(reel: Reel, stop: AbortController) {
   const bills: Promise<unknown>[] = [], uploaded: string[] = [];
   const paid = (c: Cost) => {
     inr += c.inr;
+    say(`  AI: ${c.what.replace(/ \(\d+ in.*/, "")}, ${c.service}, ${c.seconds ?? "?"} s, Rs ${c.inr.toFixed(2)}${c.note ? ` - ${c.note}` : ""}`);
     bills.push(ask("save the cost", () => db.from("cost_logs").insert({ owner_id: reel.owner_id, reel_id: reel.id, service: c.service, what: c.what, cost_inr: c.inr, seconds: c.seconds ?? null, note: c.note ?? "" }))
       .catch((e) => say(`The cost of ${c.what} (Rs ${c.inr.toFixed(2)}) could not be saved: ${e.message}`)));
   };
   try {
     await fillFolder(reel, dir, stop.signal, (p) => go("files", p));
-    const done = await runChild({ job: reel.job, dir, music: reel.music_on, lookMayFail: reel.attempts > 1 }, id, stop.signal, { step: go, paid });
+    const done = await runChild({ job: reel.job, dir, music: reel.music_on }, id, stop.signal, { step: go, paid });
 
     go("saving");
     // A new name each time, so no phone shows an old version from its memory.
@@ -159,7 +161,7 @@ async function make(reel: Reel, stop: AbortController) {
     await Promise.all(bills);
     await save({ status: "done", progress: 100, error: "", finished_at: new Date(), reel_key: files[0][1], thumb_key: files[1][1], notes: done.notes, music_credit: done.credit,
       video_seconds: done.seconds, work_seconds: Math.round((Date.now() - began) / 1000), ...(full && { state, edit, texts: state.words.map((w) => w.text), before_key: files[2][1] }) });
-    say(`Done in ${Math.round((Date.now() - began) / 1000)} s. AI cost of this run: Rs ${inr.toFixed(2)}.`);
+    say(`Done in ${Math.round((Date.now() - began) / 1000)} s (${listTimes(watch.all())}). AI cost of this run: Rs ${inr.toFixed(2)}.`);
   } catch (e) {
     over = true;
     const why = stop.signal.aborted ? stop.signal.reason : e;

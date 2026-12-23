@@ -14,7 +14,7 @@ export function Steps({ now, lost }: { now: Progress; lost: boolean }) {
         <Bar value={at >= 0 ? now.progress : 0} label="Progress" />
         <p className="text-[15px] text-soft">{now.job === "full" ? "This usually takes 2 to 4 minutes." : "This usually takes less than a minute."} You can close this page, the work goes on.</p>
       </div>
-      {now.status === "queued" && now.error && <Notice look="wait">{now.error.replace(/ (Press Retry|Try again in a few minutes)\./, "")} It is tried again by itself in a few minutes.</Notice>}
+      {now.status === "queued" && now.error && <Notice look="wait">{now.error.replace(/ (Press Retry|Try again in a few minutes)\./, "")} It is tried again by itself in about a minute.</Notice>}
       {!now.online && <Notice look="wait">The editor is offline. {now.status === "working" ? "The work goes on" : "Your reel starts"} as soon as the editor is back.</Notice>}
       {lost && <p role="status" className="flex items-center gap-2 text-[15px] text-wait"><WifiOff aria-hidden className="size-5" />No connection right now. Trying again ...</p>}
       <ol className="grid gap-3">

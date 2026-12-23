@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makePages } from "../../shared/pages.ts";
-import { listed, englishPrompt, makeLines, placeWords, readWords, wholePhrases, writeWords, type Caption, type Heard } from "../src/captions.ts";
+import { listed, englishPrompt, linesWithoutClaude, makeLines, placeWords, readWords, takesInCaptions, writeWords, type Caption, type Heard } from "../src/captions.ts";
 import { mockAnalysis, mockEnglish, mockPlan } from "../src/mock.ts";
 import { planCuts } from "../src/ranges.ts";
 import { onlyWords, removedRanges } from "../src/reel.ts";
@@ -62,10 +62,26 @@ test("a phrase that is cut out takes its caption with it, and nothing of it flas
   const { keep } = planCuts([{ start: 0, end: 4 }], 120, 30, { minSilence: 0.5, padding: 0.12 }, gone), left = placeWords(lines, wordsAfterCut(heard, keep.map((k) => ({ start: k.start / 30, end: k.end / 30 }))));
   assert.equal(texts(left), "Hi guys look thank you all"); assert.deepEqual(left.map((w) => w.id), [1, 2, 3, 10, 11, 12]);
 });
-test("only whole phrases can be cut out", () => {
-  const heard = spoken(9), words = placeWords(makeLines(heard, [say(1, 3, "one two three"), say(4, 6, "four five six"), say(7, 9, "seven eight nine")]), heard);
-  const cut = (fromWord: number, toWord: number) => wholePhrases([{ fromWord, toWord }], words).map((t) => [t.fromWord, t.toWord]);
-  assert.deepEqual([cut(4, 6), cut(4, 7), cut(4, 5), cut(5, 5), cut(1, 6), cut(40, 50)], [[[4, 6]], [[4, 6]], [[4, 6]], [], [[1, 6]], []]);
+test("only whole phrases can be cut out, and they get the numbers of the caption words", () => {
+  // Three heard words each, but two, four and three English ones.
+  const heard = spoken(9), lines = makeLines(heard, [say(1, 3, "one two"), say(4, 6, "four five and six"), say(7, 9, "seven eight nine")]), words = placeWords(lines, heard);
+  const cut = (fromWord: number, toWord: number) => takesInCaptions([{ fromWord, toWord }], lines, words).map((t) => [t.fromWord, t.toWord]);
+  assert.deepEqual([cut(4, 6), cut(4, 7), cut(4, 5), cut(5, 5), cut(1, 6), cut(40, 50)], [[[3, 6]], [[3, 6]], [[3, 6]], [], [[1, 6]], []]);
+});
+test("without Claude: spoken English stays as it was heard, and what was heard differently the second time is marked", () => {
+  const heard = ["Hi", "guys,", "this", "is", "my", "relevel", "app"].map((text, i) => ({ id: i + 1, text, start: i * 0.4 + (i > 1 ? 1 : 0), end: i * 0.4 + 0.35 + (i > 1 ? 1 : 0) }));
+  const lines = linesWithoutClaude(heard, [{ start: 0, text: "Hi guys. This is my Reelable app." }]), words = placeWords(lines, heard);
+  assert.deepEqual(lines.map((l) => [l.words.join(" "), !!l.doubt]), [["Hi guys", false], ["this is my relevel app", true]]); assert.match(lines[1].doubt, /relevel/);
+  assert.deepEqual(words.map((w) => w.start), heard.map((w) => w.start));
+});
+test("without Claude: Sarvam's translation is shared out over the speech, a new line starts in a pause, and every line is marked", () => {
+  const heard = spoken(14, [4, 9]), lines = linesWithoutClaude(heard, [{ start: 0, text: "Hello friends. This saree is very new, and it is really very good to wear at home." }]);
+  assert.deepEqual([lines[0].from, lines.at(-1)!.to], [1, 14]); assert.ok(lines.every((l, i) => l.doubt && !l.said && (!i || l.from === lines[i - 1].to + 1)));
+  assert.equal(lines.flatMap((l) => l.words).join(" "), "Hello friends This saree is very new and it is really very good to wear at home"); assert.ok(lines.every((l) => l.words.length <= 7));
+  assert.equal(lines[1].from, 4); makeLines(heard, lines.map((l) => say(l.from, l.to, l.words.join(" "))));
+  // Two pieces of sound: the words of the second one never come before it starts. More lines than words are joined.
+  const two = linesWithoutClaude(heard, [{ start: 0, text: "First part." }, { start: heard[8].start - 0.1, text: "Second. Part. Of. The. Sound. Is. Long." }]); assert.deepEqual([two[0].to, two[1].from, two.at(-1)!.to], [8, 9, 14]);
+  assert.deepEqual(linesWithoutClaude(heard, [{ start: 0, text: "" }]), []);
 });
 test("hmm gets no number, and its sound goes; every other word lasts at least a moment", () => {
   const w = (text: string, start: number, end: number) => ({ text, start, end });
@@ -83,7 +99,7 @@ test("sample captions say that they are samples, in lines that fit", () => {
   const { words: heard } = onlyWords(mockTranscript([{ start: 0, end: 7 }, { start: 8, end: 20 }]).words, [], 20), words = placeWords(makeLines(heard, mockEnglish(heard)), heard);
   assert.deepEqual([...new Set(makePages(words).slice(0, 4).map((p) => texts(p.words)))], ["Sample caption only", "Not your real words"]);
   assert.ok(words.some((w) => w.doubt)); const [large] = mockPlan(words, 1).heroWords; assert.equal(new Set(words.slice(large.fromWord - 1, large.toWord).map((w) => w.phrase)).size, 1);
-  assert.deepEqual(wholePhrases(mockAnalysis(words, 1).weakTakes, words), []);
+  assert.deepEqual(takesInCaptions(mockAnalysis(1).weakTakes, makeLines(heard, mockEnglish(heard)), words), []);
 });
 test("words.txt: reads back, accepts corrections, explains mistakes, and still reads the files of older reels", () => {
   const heard = spoken(3), words = placeWords(makeLines(heard, [say(1, 2, "Hi guys"), say(3, 3, "saree", { sure: 0.3, note: "unclear" })]), heard), file = writeWords(words, "demo");

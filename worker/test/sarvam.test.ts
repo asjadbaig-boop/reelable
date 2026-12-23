@@ -53,7 +53,7 @@ test("tries again when the server is busy", async () => {
 });
 test("a wrong key stops at once with a clear message", async () => {
   answers = [[403, {}]];
-  await assert.rejects(transcribe(audio, chunks), /did not accept the key/);
+  await assert.rejects(transcribe(audio, chunks.slice(0, 1)), /did not accept the key/);
   assert.equal(bodies.length, 1);
 });
 test("the same clip is paid for only once", async () => {

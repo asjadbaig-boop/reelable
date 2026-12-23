@@ -14,11 +14,9 @@ export function mockEnglish(words: Word[]): Caption[] {
   return out;
 }
 
-export const mockAnalysis = (words: Word[], photos: number): Analysis => ({
-  summary: "Sample analysis.", hook: { fromWord: 1, toWord: 3, reason: "sample" },
-  weakTakes: [{ fromWord: 1, toWord: 1, kind: "weak", reason: "sample", sure: 0.4 }],
-  productVisible: [], highlightWords: [Math.min(6, words.length)],
-  photos: Array.from({ length: photos }, (_, i) => ({ photo: i + 1, description: "sample" })), concerns: [],
+export const mockAnalysis = (photos: number): Analysis => ({
+  summary: "Sample analysis.", weakTakes: [{ fromWord: 1, toWord: 1, kind: "weak", reason: "sample", sure: 0.4 }], productVisible: [],
+  photos: Array.from({ length: photos }, (_, i) => ({ photo: i + 1, shows: "sample", match: "yes", why: "" })), concerns: [],
 });
 
 export function mockPlan(words: Word[], photos: number): Plan {

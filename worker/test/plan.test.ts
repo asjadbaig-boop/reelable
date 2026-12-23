@@ -6,9 +6,9 @@ import { face, facePath, freeZone, head, pathAt, SAFE, touches, videoPlace, zoom
 import { explain, Plain } from "../src/plain.ts";
 import { captionPages, inkOn, keyMoments, logoCorner, seenIn } from "../src/render-reel.ts";
 import { removedRanges } from "../src/reel.ts";
-import { freePlaces } from "../src/planner.ts";
+import { standardPlan } from "../src/planner.ts";
 import { cuesFor, effectTrack } from "../src/sfx.ts";
-import { fitPlan, makeTimeline, renumber, type Scene } from "../src/timeline.ts";
+import { fitPlan, freePlaces, makeTimeline, mendPlan, oldNumbers, renumber, type Scene } from "../src/timeline.ts";
 import type { Word } from "../src/transcript.ts";
 
 const words: Word[] = Array.from({ length: 12 }, (_, i) => ({ text: `w${i + 1}`, start: i, end: i + 0.8 }));
@@ -50,8 +50,32 @@ test("a zoom starts on its word, ends at a near cut, and stays out of the produc
   assert.equal(zoomAt(z, z[0].start - 0.01), 1); assert.ok(zoomAt(z, z[0].start + 0.3) > 1.1); assert.equal(zoomAt(z, 9), 1);
 });
 test("Claude is told where a product scene fits", () => {
-  const analysis = { productVisible: [{ start: 6.5, end: 7 }] } as any;
-  assert.deepEqual(freePlaces({ words, seconds: 12, analysis }).map((p) => [p.from, p.to]), [[4, 6]]);
+  assert.deepEqual(freePlaces({ words, seconds: 12, productVisible: [{ start: 6.5, end: 7 }] }).map((p) => [p.from, p.to]), [[4, 6]]);
+});
+test("a plan with a small slip is mended: scenes move to a free place, get a good length and keep apart", () => {
+  const long: Word[] = Array.from({ length: 60 }, (_, i) => ({ text: `w${i + 1}`, start: i * 0.5, end: i * 0.5 + 0.4, phrase: Math.floor(i / 6) })), s = { ...scene, words: long, seconds: 30, joins: [], productVisible: [{ start: 10, end: 14 }] };
+  const show = (fromWord: number, toWord: number) => ({ photo: 1, fromWord, toWord, priceAtWord: fromWord + 1, offerAtWord: toWord });
+  const mended = (p: Partial<Plan>) => { const f = fitPlan(mendPlan({ ...plan, ...p }, s), s); assert.deepEqual(makeTimeline(f.plan, s).problems, []); return f; };
+  // Too long; over the visible product; too late; numbers that do not exist.
+  for (const bad of [show(30, 58), show(20, 30), show(55, 60), show(70, 90)]) {
+    assert.ok(makeTimeline({ ...plan, showcases: [bad] }, s).problems.length); const { timeline: { showcases: [c] }, leftOut } = mended({ showcases: [bad] });
+    assert.ok(c && c.start >= 2.3 && c.end <= 27.5 && c.end - c.start >= 2.4 && c.end - c.start <= 7 && !(c.start < 14 && c.end > 10), JSON.stringify(c)); assert.deepEqual(leftOut, []);
+  }
+  const both = mended({ showcases: [show(32, 40), show(34, 44)], offerStrips: [{ fromWord: 36, toWord: 60, show: "both" }] }); assert.deepEqual([both.timeline.showcases.length, both.timeline.strips.length], [2, 1]);
+  // The scene takes the place of the first strip. That one goes, the second one stays where it is.
+  const strips = mended({ showcases: [show(32, 40)], offerStrips: [{ fromWord: 34, toWord: 37, show: "price" }, { fromWord: 50, toWord: 56, show: "both" }] }); assert.deepEqual(strips.plan.offerStrips, [{ fromWord: 50, toWord: 56, show: "both" }]);
+  // The owner's photo is never left out, also when the AI thinks it does not fit the video.
+  const back = mended({ showcases: [] }); assert.deepEqual([back.timeline.showcases.length, back.plan.showcases[0].photo], [1, 1]); assert.deepEqual(mendPlan({ ...plan, showcases: [] }, { ...s, photos: 0 }).showcases, []);
+  // Nothing fits anywhere: the scene goes, and nothing is forced.
+  assert.deepEqual(mendPlan({ ...plan, showcases: [show(5, 9)] }, { ...s, productVisible: [{ start: 0, end: 30 }] }).showcases, []);
+});
+test("the standard plan keeps all rules, with and without photo, price and offer, and says nothing of its own", () => {
+  const long: Word[] = Array.from({ length: 70 }, (_, i) => ({ text: i % 7 ? "word" : "quality", start: i * 0.45, end: i * 0.45 + 0.4, phrase: Math.floor(i / 5) })), seconds = 31.5, analysis = { summary: "", weakTakes: [], productVisible: [], photos: [], concerns: [] };
+  for (const photos of [0, 1]) for (const b of [brand, Brand.parse({}), Brand.parse({ price: "₹10" })]) {
+    const p = standardPlan({ words: long, seconds, analysis, brand: b, photos }), r = makeTimeline(p, { words: long, seconds, photos, brand: b, joins: [], productVisible: [] });
+    assert.deepEqual(r.problems, []); assert.deepEqual([r.timeline.showcases.length, r.timeline.strips.length, r.timeline.hook?.text], [photos, b.price ? 1 : 0, b.offer || b.price || undefined]); assert.ok(p.zooms.length >= 3); Plan.parse(p);
+  }
+  assert.equal(standardPlan({ words: long.map((w, i) => i === 60 ? { ...w, text: "WhatsApp" } : w), seconds, analysis, brand, photos: 1 }).callToAction, "Message us to order");
 });
 test("an old plan with product cards still works", () => {
   const { showcases, offerStrips, heroWords, ...old } = plan, { kickerFrom, kickerTo, ...hook } = plan.hook;
@@ -61,6 +85,7 @@ test("an old plan with product cards still works", () => {
 test("word numbers follow a removed take", () => {
   const p = renumber({ ...plan, highlightWords: [2, 5] }, [1, 4, 5, 6, 7]);
   assert.deepEqual([p.showcases[0].fromWord, p.showcases[0].toWord, p.showcases[0].offerAtWord, p.highlightWords], [3, 5, 4, [3]]);
+  const back = oldNumbers(p, [1, 4, 5, 6, 7]); assert.deepEqual([back.showcases, back.highlightWords, back.hook.kickerFrom], [plan.showcases, [5], 0]);
 });
 test("a removed take never touches the words around it", () => {
   const a = { weakTakes: [{ fromWord: 2, toWord: 3, kind: "repeat", reason: "", sure: 1 }] } as any;
@@ -96,7 +121,7 @@ test("only the pieces in which something changed get a new name", () => {
 });
 test("the owner reads plain words; only free problems are tried again by themselves", () => {
   const usage = [{ service: "x", what: "y", inputTokens: 1, outputTokens: 1, costUsd: 0.01 }];
-  assert.deepEqual(explain(new Plain("Busy.\nerror 503 {json}", { again: true })), { text: "Busy.", retryIn: 180 });
+  assert.deepEqual(explain(new Plain("Busy.\nerror 503 {json}", { again: true })), { text: "Busy.", retryIn: 60 });
   const useless = explain(new Plain("wrong form", { again: true, usage })); assert.match(useless.text, /₹0\.92.*Retry/); assert.equal(useless.retryIn, null);
   assert.match(explain(Object.assign(new Error("write"), { code: "ENOSPC" })).text, /disk/);
   const crash = explain(new Error("/Users/x/secret-path failed")); assert.ok(!crash.text.includes("secret-path") && crash.retryIn === 20);

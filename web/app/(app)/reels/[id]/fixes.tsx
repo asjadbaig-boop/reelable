@@ -16,7 +16,9 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
   const { all, lines, ends } = useMemo(() => { const all = words.map((w, i) => ({ ...w, i, place: w.phrase ?? -i - 1 })); return { all, lines: makePages(all), ends: new Map(all.map((w) => [w.place, w.i])) }; }, [words]);
   // A place counts as checked as soon as one of its words was changed.
   const checked = new Set(all.filter((w) => texts[w.i].trim() !== w.was).map((w) => w.place)), unsure = (w: (typeof all)[number]) => !!w.doubt && !checked.has(w.place);
-  const doubts = new Set(all.filter(unsure).map((w) => w.place)).size;
+  const open = [...new Map(all.filter(unsure).map((w) => [w.place, w.doubt])).values()], doubts = open.length;
+  // The same reason for many lines is said once, above them.
+  const often = open.find((d) => open.filter((x) => x === d).length > 3);
   const changed = texts.filter((t, i) => t.trim() !== words[i].text).length + FIELDS.filter(([k]) => details[k].trim() !== reel.details[k]).length;
   const save = () => start(async () => { const a = await fixReel({ id: reel.id, texts, ...details }).catch(() => ({ error: "No answer from the server. Please try again." })); setError(a.error ?? ""); });
 
@@ -32,7 +34,7 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
 
       <div className="grid gap-3">
         <div><h3 className="text-base">Captions</h3><p className="mt-0.5 text-sm text-soft">In English, also where you spoke another language. Tap a word to change it. An empty word is hidden.</p></div>
-        {doubts > 0 && <Notice look="wait">{doubts === 1 ? "One place is" : `${doubts} places are`} marked. Please listen and check {doubts === 1 ? "it" : "them"}.</Notice>}
+        {doubts > 0 && <Notice look="wait">{doubts === 1 ? "One place is" : `${doubts} places are`} marked. Please listen and check {doubts === 1 ? "it" : "them"}.{often && ` ${often}`}</Notice>}
         <ol className="grid divide-y divide-line">
           {lines.map((line) => (
             <li key={line.words[0].i} className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2 py-2">
@@ -41,7 +43,7 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
                 <div className="flex flex-wrap gap-1.5">{line.words.map((w) => <WordField key={w.i} word={w} text={texts[w.i]} no={w.i + 1} unsure={unsure(w)} onChange={(t) => setTexts(texts.map((x, i) => i === w.i ? t : x))} />)}</div>
                 {line.words.map((w) => {
                   const other = texts[w.i].trim() !== w.was;
-                  return (other || (unsure(w) && ends.get(w.place) === w.i)) && (
+                  return (other || (unsure(w) && w.doubt !== often && ends.get(w.place) === w.i)) && (
                     <p key={w.i} className={cx("mt-1.5 flex flex-wrap items-center gap-x-2 text-sm wrap-anywhere", other ? "text-soft" : "text-wait")}>
                       {other ? <>Before: {w.was}<button type="button" onClick={() => setTexts(texts.map((x, i) => i === w.i ? w.was : x))} className="-my-1.5 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 font-semibold text-accent"><RotateCcw aria-hidden className="size-3.5" />Undo</button></>
                         : w.phrase ? <>Please check. {w.doubt}</> : <>Check "{w.was}": {w.doubt}</>}

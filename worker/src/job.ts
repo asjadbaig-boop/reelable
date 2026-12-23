@@ -14,8 +14,7 @@ import { explain, Plain, type Cost, type Listener } from "./plain.ts";
 import { finishReel, makeReel, root } from "./reel.ts";
 import { beforeVideo, readyPicture, thumbnail } from "./web-files.ts";
 
-/** `lookMayFail`: from the second try on, a busy Google no longer stops the work. */
-export type Order = { job: "full" | "rerender"; dir: string; music: boolean; lookMayFail: boolean };
+export type Order = { job: "full" | "rerender"; dir: string; music: boolean };
 export type Report = { step: Parameters<NonNullable<Listener["step"]>> } | { paid: Cost } | { done: { notes: string[]; credit: string; seconds: number } } | { failed: ReturnType<typeof explain> };
 
 /** The settings a job may see: never the keys of the database and the bucket, and for corrections no AI key either, so a paid call is impossible. */
@@ -53,7 +52,7 @@ export async function runJob(o: Order, listener: Listener): Promise<{ notes: str
     const p = await probe(raw).catch(() => { throw new Plain("This video could not be opened. Please make a new reel and upload the original file from the phone."); });
     if (p.duration > LIMITS.videoSeconds + 1) throw new Plain(`This video is ${Math.floor(p.duration / 60)}:${String(Math.floor(p.duration % 60)).padStart(2, "0")} minutes long. The limit is ${LIMITS.videoSeconds / 60} minutes. Please make it shorter and upload it again.`);
     [made] = await Promise.all([
-      makeReel(raw, o.dir, assets, { music: o.music, musicDir: path.join(root, "worker/assets/music"), fit: true, lookMayFail: o.lookMayFail, listener }),
+      makeReel(raw, o.dir, assets, { music: o.music, musicDir: path.join(root, "worker/assets/music"), fit: true, listener }),
       beforeVideo(raw, path.join(o.dir, "before.mp4"))]);
   }
   await thumbnail(reel, path.join(o.dir, "thumb.jpg"));

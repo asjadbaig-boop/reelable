@@ -40,13 +40,14 @@ export type ReelView = {
   /** Null when corrections are not possible (yet, or any more). `why` says so in that case. */
   words: CaptionWord[] | null; why: string; canRetry: boolean;
   notes: string[]; credit: string; sample: boolean; seconds: number | null; made: number | null;
-  costs: { what: string; inr: number }[];
+  /** Every question to an AI service, in the order it was asked. A service that had no room is listed too, with its reason. */
+  costs: { what: string; who: string; seconds: number | null; inr: number; note: string }[];
 };
 
 export async function reelView({ db }: Me, id: string): Promise<ReelView | null> {
   const [{ data }, costs, online] = await Promise.all([
     db.from("reels").select("*").eq("id", id).neq("status", "uploading").maybeSingle(),
-    must("list the costs", db.from("cost_logs").select("service, cost_inr").eq("reel_id", id).order("id")),
+    must("list the costs", db.from("cost_logs").select("service, what, cost_inr, seconds, note").eq("reel_id", id).order("id")),
     must("ask for the editor", db.rpc("editor_online"))]);
   const r = data as Reel | null;
   if (!r) return null;
@@ -61,8 +62,10 @@ export async function reelView({ db }: Me, id: string): Promise<ReelView | null>
     why: r.files_deleted_at ? "The working files of this reel were deleted to save space, so it cannot be corrected any more. The finished reel stays." : "",
     canRetry: r.status === "failed" && (r.job === "full" ? !!r.raw_key : !r.files_deleted_at),
     notes: r.notes, credit: r.music_credit, sample: state?.mock ?? false, seconds: r.video_seconds, made: r.work_seconds,
-    costs: Object.entries(Object.groupBy(costs as { service: string; cost_inr: number }[], (c) => c.service.split("-")[0])).map(([maker, all]) => ({ what: MAKERS[maker] ?? maker, inr: all!.reduce((n, c) => n + Number(c.cost_inr), 0) })),
+    // Without the number of tokens, which only the window of the worker shows.
+    costs: (costs as { service: string; what: string; cost_inr: number; seconds: number | null; note: string }[]).map((c) => ({ what: big(c.what.replace(/ \([\d,]+ in, [\d,]+ out\)$/, "")), who: whoIs(c.service), seconds: c.seconds, inr: Number(c.cost_inr), note: c.note })),
   };
 }
-/** The costs are saved with the name of the model, such as "gemini-3.8-flash". */
-const MAKERS: Record<string, string> = { sarvam: "Listening (Sarvam)", gemini: "Watching the video (Gemini)", claude: "English captions and edit plan (Claude)" };
+const big = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+/** "claude-sonnet-5-6" is shown as "Claude Sonnet 5.6". */
+const whoIs = (service: string) => service.replace(/-(\d+)-(\d+)$/, " $1.$2").split(/[-:\s]+/).map(big).join(" ");

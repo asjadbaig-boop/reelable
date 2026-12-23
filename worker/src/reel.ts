@@ -8,12 +8,13 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { INR_PER_USD } from "../../shared/prices.ts";
 import { Edit, upgradePlan, type Analysis, type Plan } from "../../shared/plan.ts";
-import { NOT_WATCHED } from "../../shared/reels.ts";
+import { NOT_WATCHED, PLEASE_CHECK, type Step } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
-import { analyse, NOTHING_SEEN, orWithout } from "./analyse.ts";
+import { look } from "./analyse.ts";
 import { readAssets, readBrand, saveJson } from "./assets.ts";
 import { hash, once } from "./cache.ts";
-import { askEnglish, CAPTION_RULES, englishPrompt, makeLines, placeWords, readWords, wholePhrases, writeWords, type Heard, type Line, type SpokenWord } from "./captions.ts";
+import { askEnglish, CAPTION_RULES, englishPrompt, linesWithoutClaude, makeLines, placeWords, readWords, takesInCaptions, writeWords, type Heard, type Line, type SpokenWord } from "./captions.ts";
+import { claudeModel } from "./claude.ts";
 import { cutVideo, PRESETS } from "./cut.ts";
 import { findFaces, type FacePoint } from "./face.ts";
 import { FPS, probe } from "./ffmpeg.ts";
@@ -21,11 +22,12 @@ import { geminiSettings, type Usage } from "./gemini.ts";
 import { measureGrade } from "./grade.ts";
 import { listenOnce, translateOnce } from "./listen.ts";
 import { mockAnalysis, mockEnglish, mockPlan } from "./mock.ts";
-import { Plain, type Cost, type Listener } from "./plain.ts";
-import { askPlan, planPrompt, RULES } from "./planner.ts";
+import { listTimes, orBusy, Plain, stopwatch, TooBusy, type Cost, type Listener } from "./plain.ts";
+import { askPlan, planPrompt, RULES, standardPlan } from "./planner.ts";
 import { mapTime, type Range } from "./ranges.ts";
 import { renderReel } from "./render-reel.ts";
-import { fitPlan, makeTimeline, renumber, type Scene } from "./timeline.ts";
+import { speechModel } from "./sarvam.ts";
+import { fitPlan, makeTimeline, mendPlan, oldNumbers, renumber, type Scene } from "./timeline.ts";
 import { isFiller, speechWithWords, wordsAfterCut, type Word } from "./transcript.ts";
 
 export const root = path.join(import.meta.dirname, "../..");
@@ -38,12 +40,8 @@ export type State = { name: string; input: string; assets: string; mock: boolean
   /** What the owner should know: takes that were cut out, and remarks about the video. Missing in reels made before 2026-12-23. */
   notes?: string[] };
 
-/** Shows which model answered and what it cost, and keeps the same for cost.json. */
-function usageCost(u: Usage, paidNow: boolean): Cost {
-  const inr = u.costUsd * INR_PER_USD, took = u.seconds === undefined ? "" : ` in ${u.seconds} s`;
-  console.log(`    ${u.service}, ${u.what}: Rs ${inr.toFixed(2)}${paidNow ? took : " (saved answer, not paid again)"}`);
-  return { service: u.service, what: `${u.what} (${u.inputTokens} in, ${u.outputTokens} out)`, inr, paidNow, seconds: u.seconds, note: u.note };
-}
+/** What cost.json and the reel page keep about one question to Gemini or Claude. */
+const usageCost = (u: Usage, paidNow: boolean): Cost => ({ service: u.service, what: u.inputTokens ? `${u.what} (${u.inputTokens} in, ${u.outputTokens} out)` : u.what, inr: u.costUsd * INR_PER_USD, paidNow, seconds: u.seconds, note: u.note });
 
 const NO_SPEECH = "No speech was found in this video. A reel needs someone who speaks clearly, close to the phone.";
 
@@ -61,22 +59,24 @@ export function onlyWords(all: Word[], speech: Range[], seconds: number): { word
 
 type Options = { keepAll?: boolean; photos?: string[]; wordsOnly?: boolean; stills?: boolean;
   /** For the web app: music can be off and has its own folder, what does not fit is left out, and someone follows the progress. */
-  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener;
-  /** When Google is too busy to watch the video, go on without it instead of stopping. */
-  lookMayFail?: boolean };
+  music?: boolean; musicDir?: string; fit?: boolean; listener?: Listener };
 class Finished extends Error {}
 
 /** The whole way from a raw video to a finished reel in `dir`. */
 export async function makeReel(input: string, dir: string, assetsDir: string, o: Options) {
-  const { keepAll = false, listener } = o, name = path.basename(dir);
-  const began = Date.now();
+  const { keepAll = false } = o, name = path.basename(dir), began = Date.now(), watch = stopwatch<Step>("files");
+  const listener: Listener = { ...o.listener, step: (s, part) => { watch.to(s); o.listener?.step?.(s, part); } };
   const mock = process.env.MOCK_AI === "true";
   if (!mock) {
     for (const k of AI_KEYS) if (!process.env[k]) throw new Plain(`${k} is missing in .env.local.`);
-    geminiSettings();
+    geminiSettings(); claudeModel();
   }
-  const costs: Cost[] = [], cost = (c: Cost) => { costs.push(c); if (c.paidNow) listener?.paid?.(c); };
-  /** Also counts what was paid for an answer that turned out to be useless. */
+  /** Every question to an AI service is printed, and kept for cost.json: who, how long, at what cost. */
+  const costs: Cost[] = [], cost = (c: Cost) => {
+    costs.push(c); if (c.paidNow) listener.paid?.(c);
+    console.log(`    ${c.service}, ${c.what}: ${c.paidNow ? `${c.seconds ?? "?"} s, Rs ${c.inr.toFixed(2)}` : `Rs ${c.inr.toFixed(2)} (saved answer, not paid again)`}${c.note ? ` - ${c.note}` : ""}`);
+  };
+  /** Also keeps who was asked without a usable answer, and what that cost. */
   const paid = async <T>(work: Promise<T>): Promise<T> => work.catch((e) => { if (e instanceof Plain) for (const u of e.usage) cost(usageCost(u, true)); throw e; });
   const notes: string[] = [];
   // Never lose the owner's corrections.
@@ -92,45 +92,54 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
     let lines: Line[] = [], analysis!: Analysis, plan!: Plan;
     const { duration: seconds, hasAudio } = await probe(input);
     if (!hasAudio) throw new Plain("This video has no sound. A reel needs a video in which someone speaks.");
-    listener?.step?.("listening", 0);
-    const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech) => {
+    listener.step?.("listening", 0);
+    const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech, upright) => {
       console.log("1/5 Listening ...");
       const length = audio.length / 2 / 48000;
-      const book = (what: string) => <T extends { costInr: number; fromCache: boolean }>(x: T) => { if (!mock) cost({ service: "sarvam", what, inr: x.costInr, paidNow: !x.fromCache }); return x; };
-      const words = listenOnce(audio, chunks, cache, speech).then(book("words and times")), again = mock ? null : translateOnce(audio, chunks, cache).then(book("second hearing"));
+      const book = <T extends { costInr: number; fromCache: boolean }>(what: string, work: Promise<T>) => {
+        const from = performance.now();
+        return work.then((x) => { if (!mock) cost({ service: `sarvam-${speechModel()}`, what, inr: x.costInr, paidNow: !x.fromCache, seconds: Math.round((performance.now() - from) / 1000) }); return x; });
+      };
+      const words = book("words and times", listenOnce(audio, chunks, cache, speech));
+      // The second hearing is only a help. When Sarvam is busy, the captions are written without it.
+      const again = mock ? null : book("second hearing", translateOnce(audio, chunks, cache)).catch((e) => { if (e instanceof Plain && e.again) { console.log(e.message); return null; } throw e; });
       // Both are waited for. When one fails, the other one was still paid for and must be remembered.
       await Promise.allSettled([words, again]);
-      const t = await words, second = (await again)?.text ?? "";
+      const t = await words, hearing = await again, second = hearing?.text ?? "";
       const { words: heard, gone: hum } = onlyWords(t.words, speech, length);
       if (!heard.length) throw new Plain(NO_SPEECH);
 
       console.log("2/5 Writing the English captions ...");
-      listener?.step?.("languages", 0);
+      listener.step?.("languages", 0);
       if (mock) lines = makeLines(heard, mockEnglish(heard));
-      else {
-        const shop = assets.brand.businessName;
-        const a = await paid(once(cache, hash("english-2", CAPTION_RULES, englishPrompt(heard, second, shop), process.env.CLAUDE_MODEL ?? ""), () => askEnglish(heard, second, shop)));
-        cost(usageCost(a.value.usage, !a.fromCache));
-        lines = makeLines(heard, a.value.value);
+      // The look at the video needs only the words that were heard, so it does not wait for the captions.
+      const looking = mock || o.wordsOnly ? null : Promise.all([input, ...assets.photos].map((f) => readFile(f)))
+        .then((files) => look({ video: upright, input, key: hash(...files), photos: assets.photos, heard, second, tmp, cache, memory: path.join(cache, "google-busy.json") }))
+        .then((l) => { for (const u of l.tries) cost(usageCost(u, true)); if (l.usage) cost(usageCost(l.usage, !l.fromCache)); if (l.why) console.log(l.why); return l; });
+      const shop = assets.brand.businessName, writing = mock ? null : orBusy(paid(once(cache, hash("english-2", CAPTION_RULES, englishPrompt(heard, second, shop), process.env.CLAUDE_MODEL ?? ""), () => askEnglish(heard, second, shop))))
+        .then((a) => { if (a) cost(usageCost(a.value.usage, !a.fromCache)); listener.step?.("watching", 0); return a; });
+      if (mock) listener.step?.("watching", 0);
+      await Promise.allSettled([writing, looking]);
+      const written = await writing;
+      if (written) lines = makeLines(heard, written.value.value);
+      else if (!mock) {
+        lines = linesWithoutClaude(heard, hearing?.parts ?? [{ start: 0, text: second }]);
+        notes.push(`${PLEASE_CHECK}Claude was too busy to write the captions. They are the words of Sarvam, the speech service, as they came. Read them all and correct the marked ones.`);
       }
       const spoken = placeWords(lines, heard);
       if (!spoken.length) throw new Plain(NO_SPEECH);
 
       if (o.wordsOnly) { listWords(spoken); throw new Finished(`Words only. Cost: Rs ${costs.reduce((n, c) => n + c.inr, 0).toFixed(2)}`); }
 
-      console.log("3/5 Watching the video ...");
-      listener?.step?.("watching", 0);
-      if (mock) analysis = mockAnalysis(spoken, assets.photos.length);
-      else {
-        const files = await Promise.all([input, ...assets.photos].map((f) => readFile(f)));
-        const a = await orWithout(paid(once(cache, hash("analysis-2", ...files, JSON.stringify(spoken)), () => analyse(input, assets.photos, spoken, tmp))), !!o.lookMayFail);
-        if (a) cost(usageCost(a.value.usage, !a.fromCache)); else { notes.push(NOT_WATCHED); console.log(NOT_WATCHED); }
-        analysis = a?.value.value ?? NOTHING_SEEN;
-      }
-      analysis = { ...analysis, weakTakes: wholePhrases(analysis.weakTakes, spoken) };
+      const seen = await looking;
+      if (seen?.by === "pictures") notes.push(`Google's Gemini was busy, so Claude looked at still pictures of your video instead.`);
+      if (seen?.by === "nobody") notes.push(NOT_WATCHED);
+      analysis = seen?.analysis ?? mockAnalysis(assets.photos.length);
+      for (const p of analysis.photos) if (p.match === "no" && p.photo <= assets.photos.length) notes.push(`${PLEASE_CHECK}product photo ${p.photo} does not seem to belong to this video. ${p.why}`);
+      analysis = { ...analysis, weakTakes: takesInCaptions(analysis.weakTakes, lines, spoken) };
 
-      console.log("4/5 Planning the edit ...");
-      listener?.step?.("planning", 0);
+      console.log("3/5 Planning the edit ...");
+      listener.step?.("planning", 0);
       // The planner sees the words as they will be after the pauses are gone.
       const all = keepOf(length, speech, heard), last = Math.max(...spoken.map((w) => w.end));
       for (const l of lines) if (!l.words.length && heard[l.from - 1].start < last) notes.push(`No caption at ${heard[l.from - 1].start.toFixed(1)} s of the original video, because no words could be made out there.`);
@@ -145,8 +154,9 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       if (numbered.length !== spoken.length) throw new Error("A word was lost while planning.");
       const planned = kept.reduce((n, k) => n + k.end - k.start, 0);
       const scene = (remove: number[]): Scene & { order: number[] } => sceneFor(lines, heard, minus(kept, removedRanges(analysis, spoken, remove)), analysis, assets.photos.length, assets.brand);
+      const weak = (n: number) => n <= analysis.weakTakes.length && analysis.weakTakes[n - 1].sure >= 0.8;
       const check = (p: Plan) => {
-        const bad = p.removeWeakTakes.filter((n) => n > analysis.weakTakes.length || analysis.weakTakes[n - 1].sure < 0.8);
+        const bad = p.removeWeakTakes.filter((n) => !weak(n));
         if (bad.length) return [`removeWeakTakes: ${bad.join(", ")} not in the list or less than 80% sure.`];
         const s = scene(p.removeWeakTakes);
         if (s.seconds < planned * 0.6) return ["removeWeakTakes: more than 40% of the video would be gone."];
@@ -154,13 +164,21 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       };
       const inTime: Analysis = { ...analysis, productVisible: afterCut(analysis.productVisible, kept).map((r, i) => ({ ...r, what: analysis.productVisible[i]?.what ?? "" })) };
       const request = { words: numbered, seconds: planned, analysis: inTime, brand: assets.brand, photos: assets.photos.length };
-      /** Without removed takes the numbers of the words stay as they are, so the smaller plan can be used at once. */
-      const rescue = (p: Plan) => { const f = fitPlan({ ...p, removeWeakTakes: [] }, scene([])); return f.problems.length ? null : f.plan; };
-      if (mock) { const p = mockPlan(numbered, assets.photos.length), bad = check(p); plan = bad.length ? rescue(p) ?? p : p; if (bad.length) console.log(`Sample plan: ${bad.join(" ")}`); }
+      const mend = (p: Plan): Plan | null => {
+        const sure = [...new Set(p.removeWeakTakes)].filter(weak), takes = scene(sure).seconds < planned * 0.6 ? [] : sure, s = scene(takes);
+        const f = fitPlan(mendPlan(renumber({ ...p, removeWeakTakes: takes }, s.order), s), s);
+        return f.problems.length ? null : oldNumbers(f.plan, s.order);
+      };
+      const mended = (p: Plan) => check(p).length ? mend(p) ?? p : p;
+      if (mock) plan = mended(mockPlan(numbered, assets.photos.length));
       else {
-        const p = await paid(once(cache, hash("plan-2", RULES, planPrompt(request), process.env.CLAUDE_MODEL ?? ""), () => askPlan(request, check, rescue)));
-        for (const u of p.value.usage) cost(usageCost(u, !p.fromCache));
-        plan = p.value.plan;
+        const p = await paid(once(cache, hash("plan-3", RULES, planPrompt(request), process.env.CLAUDE_MODEL ?? ""), () => askPlan(request, check, mend))).catch((e) => {
+          // Busy, or paid for a useless answer. A reel with a simple edit is better than no reel.
+          if (e instanceof TooBusy || (e instanceof Plain && e.inr)) { console.log(e.message); return null; }
+          throw e;
+        });
+        if (p) { for (const u of p.value.usage) cost(usageCost(u, !p.fromCache)); plan = mended(p.value.plan); }
+        else { plan = mended(standardPlan(request)); notes.push("Claude gave no plan for the edit this time, so a standard edit was used: title, product, price and offer at their usual places."); }
       }
       if (keepAll) plan = { ...plan, removeWeakTakes: [] };
       for (const n of plan.removeWeakTakes) {
@@ -168,7 +186,8 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
         notes.push(`Cut out: "${spoken.slice(t.fromWord - 1, t.toWord).map((w) => w.text).join(" ")}" (${t.kind}: ${t.reason})`);
         console.log(`${notes.at(-1)} Use --keep-all to bring it back.`);
       }
-      listener?.step?.("cutting", 0);
+      console.log("4/5 Cutting ...");
+      listener.step?.("cutting", 0);
       return { ...t, words: heard, extraRemove: [...removedRanges(analysis, spoken, plan.removeWeakTakes), ...hum, ...tail] };
     });
     if (!cut.transcript) throw new Plain(NO_SPEECH);
@@ -188,13 +207,16 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
     await saveJson(path.join(dir, "analysis.json"), analysis);
     await writeFile(path.join(dir, "words.txt"), writeWords(words, name));
     const total = costs.reduce((n, c) => n + c.inr, 0), now = costs.filter((c) => c.paidNow).reduce((n, c) => n + c.inr, 0);
-    const saveCost = () => mock ? null : saveJson(path.join(dir, "cost.json"), { secondsForThisRun: Math.round((Date.now() - began) / 1000), totalInr: round(total), paidInThisRunInr: round(now), inrPerUsd: INR_PER_USD, items: costs.map((c) => ({ ...c, inr: round(c.inr) })) });
+    let times: Partial<Record<Step, number>> = {};
+    const saveCost = () => mock ? null : saveJson(path.join(dir, "cost.json"), { secondsForThisRun: Math.round((Date.now() - began) / 1000), secondsOfEachStep: times, totalInr: round(total), paidInThisRunInr: round(now), inrPerUsd: INR_PER_USD, items: costs.map((c) => ({ ...c, inr: round(c.inr) })) });
     await saveCost();
 
     console.log("5/5 Drawing the reel ...");
-    const drawn = await finishReel(dir, o);
+    const drawn = await finishReel(dir, { ...o, listener });
+    times = watch.all();
     await saveCost();
     listWords(words);
+    console.log(`\nTimes: ${listTimes(times)}`);
     for (const c of analysis.concerns) console.log(`Note: ${c}`);
     console.log(mock ? "\nSample answers were used. Nothing was paid." : `\nCost of this reel: Rs ${total.toFixed(2)} (paid in this run: Rs ${now.toFixed(2)})`);
     console.log(`Clip was ${seconds.toFixed(1)} s. Correct words in ${show(path.join(dir, "words.txt"))}, then: npm run rerender -- ${name}`);

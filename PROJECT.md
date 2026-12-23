@@ -154,7 +154,7 @@ Both `businesses` and `reels` have a column `language` from before the captions 
 - `claim_reel` gives the oldest waiting reel to one worker (`FOR UPDATE SKIP LOCKED`), so no reel is made twice at the same time. One worker makes one reel after the other.
 - The worker reports every 2 seconds while it works. When it is silent for 2 minutes, the reel is given out again. At most 3 tries.
 - Each claim has a new secret number. A worker that has lost its claim stops and cannot change the reel any more.
-- A busy AI service is tried again after 3 minutes (on that second try the reel is finished even when Google is still busy, see "When Gemini is busy") and a crash after 20 seconds, but never by itself when the useless answer was already paid for. Everything else stops at once and says why.
+- A busy Google or Claude never stops a reel, see "When an AI service is busy". Only Sarvam does, because without it there are no words: then the reel is tried again after 1 minute. After a crash it is tried again after 20 seconds. It is never tried again by itself when a useless answer was already paid for. Everything else stops at once and says why.
 - A reel that takes more than 30 minutes is stopped. Ctrl+C, or closing the window, gives the reel back to the queue, which does not count as a try.
 
 **Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts.
@@ -169,14 +169,14 @@ This is what `npm run reel` and the web app do, in order. "Paid" steps use an ou
 | 2. Find speech | Voice detector and measured room noise | Silero (local) |
 | 3. Words | Every spoken word with its time, in any language, from the original sound. At the same time a second hearing, which Sarvam translates into English by itself | **Sarvam** (paid) |
 | 4. English captions | Writes the English for each phrase from these two. Marks doubtful places `CHECK` | **Claude** (paid) |
-| 5. Watch | Weak takes, times when the product is visible, warnings | **Gemini** (paid) |
-| 6. Plan | Which graphics on which words. Checked by code, one retry | **Claude** (paid) |
+| 5. Watch, at the same time as step 4 | Weak takes, times when the product is visible, whether each product photo fits the video, warnings | **Gemini** (paid). When it is busy, **Claude** looks at still pictures instead |
+| 6. Plan | Which graphics on which words. Checked by code, which also mends small slips | **Claude** (paid) |
 | 7. Cut | Pauses, "hmm", weak takes and remarks after the end go, in one pass. Noise reduction, volume, 9:16 | FFmpeg |
 | 8. Faces and colour | Where the face is; light colour correction from the skin | YuNet (local), FFmpeg |
 | 9. Draw | 1080x1920, 30 fps, with captions and graphics | Remotion |
 | 10. Sound | Voice, quiet music, sound effects | FFmpeg and own code |
 
-Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. If a paid step fails, the program stops and says why; it does not keep trying. Only step 5 has a backup model and can be left out, see "When Gemini is busy".
+Paid answers are remembered in `/out/cache`. Running the same video again with the same settings pays nothing. Deleting that folder means paying again. Steps 4 to 6 have a backup, so a busy service does not stop the reel, see "When an AI service is busy". A wrong key or an empty account stops it and says so.
 
 ### Reels from the web app (Phase 4)
 
@@ -188,7 +188,7 @@ The worker uses the same steps. Files in `/worker/src`:
 | `job.ts` | Makes one reel in its own process, so it can be stopped completely together with its FFmpeg and Chrome |
 | `web-files.ts` | Makes phone photos ready (HEIC, turned, wide colours), makes the small "before" video and the thumbnail |
 | `pieces.ts` | Keeps the drawn video in pieces of 2 seconds. After a correction only the pieces that changed are drawn again. Also used by `npm run rerender` |
-| `plain.ts` | Errors in plain words, and whether trying again makes sense |
+| `plain.ts` | Errors in plain words, whether trying again makes sense, and the time of each step |
 
 What is kept, and for how long:
 
@@ -295,10 +295,11 @@ Fillers ("hmm", "umm") never appear in captions, and are cut from the video only
 | Code | Job |
 | --- | --- |
 | `reel.ts` | Runs the steps in order |
-| `claude.ts` | Claude connection, for the captions and for the plan |
-| `gemini.ts`, `analyse.ts` | Gemini connection (nothing stored, waiting limit, backup model) and the video question. Small copies are sent. Also what the plan is made from when nobody could watch the video |
-| `planner.ts`, `/shared/plan.ts` | Claude's rules for the edit, one retry with the reasons, Zod forms |
-| `timeline.ts` | Word numbers to times; refuses plans that break the rules |
+| `claude.ts` | Claude connection for the captions, the still pictures and the plan. Notices within 20 s when Claude is silent |
+| `gemini.ts` | Gemini connection: nothing stored, waiting limit, backup model |
+| `analyse.ts` | The question about the video, first for Gemini, then for Claude with still pictures. Small copies are sent |
+| `planner.ts`, `/shared/plan.ts` | Claude's rules for the edit, the standard edit by our own rules, Zod forms |
+| `timeline.ts` | Word numbers to times; finds plans that break the rules, and mends them |
 | `layout.ts` | Places on the screen, safe area, keeping the face free |
 | `cutout.ts` | Takes a plain background off the product photo and logo, on this computer. Not clean: the photo is shown on a card |
 | `sfx.ts` | Sound effects calculated by our own code (no recordings, no licence), timed to the graphics |
@@ -309,18 +310,25 @@ Fillers ("hmm", "umm") never appear in captions, and are cut from the video only
 
 **Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
 
-**When Gemini is busy.** Gemini has only one job: to watch the video. The captions never wait for it. The main model has 20 seconds to start answering. When it is busy (error 429 or 5xx), silent, or loses the connection, the backup model is asked once. No model gets the same question twice. When the backup is busy too:
+**When an AI service is busy.** A reel is always finished, as long as Sarvam has heard the words. Every question has a short waiting time and a way to go on:
 
-- **Web app:** the page says so, and the reel is tried again after 3 minutes. When both models are still busy then, the reel is finished without this check. The page shows a note that is open from the start: a sentence that was said twice is still in the reel twice, and a graphic may cover something that is held up.
-- **Command line:** the program stops and explains. The answers that were paid for are remembered.
+| Step | First | When it is busy or silent | When that fails too |
+| --- | --- | --- | --- |
+| Words | Sarvam | Asked again a few times | The reel is tried again after 1 minute |
+| English captions | Claude | One second try after 2 seconds | The words of Sarvam as they came: spoken English word for word, everything else in Sarvam's own translation. Every doubtful line is marked for the owner |
+| Look at the video | Google's Gemini, main model and backup model | **After 25 seconds at most, Claude looks at still pictures** from the video, one per second | The reel is made without a look. The page says openly what may be wrong |
+| Edit plan | Claude | One second try after 2 seconds | A standard edit by our own rules: title, product, price and offer at their usual places |
 
-More about the waiting:
+- **Google** gets 25 seconds to start its answer, both models together (`GEMINI_TIMEOUT_SECONDS`): 15 for the main one, the rest for the backup. When Google refuses at once (error 429 or 5xx), Claude is asked at once. A model that was busy is left alone for 15 minutes, also by the next reel (`/out/cache/google-busy.json`), so the next reel loses no time at all.
+- **Claude's still pictures:** one per second, at most 60, 588 pixels high, each with its time, plus the product photos and the spoken words. Claude does not see movement, and a moment between two pictures can be missed. Times are therefore made half a second wider.
+- **Claude** gets 20 seconds to start its answer. Then the work goes on without it.
+- Answers arrive in pieces. The clock measures silence, not the whole answer, so a service that is working is left alone. A Gemini that goes silent for 15 seconds in the middle, or is not finished after 90 seconds, is stopped.
+- Google and Claude do not bill a request that was refused, or stopped before its first piece. After that the part that was written may be billed.
+- **A small slip in the plan is mended by our own code**, for example a scene that is too long or in a place that is not free. Before, Claude was asked a second time, which cost about Rs 2 and 10 seconds. A second question is only asked when the answer cannot be used at all.
+- **Who did what:** the window of the worker, the page of the reel ("AI cost of this reel") and `cost.json` show for every question which AI was asked, how long it took and what it cost. A service that was busy is listed too, with Rs 0 and the reason.
+- Settings: `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `CLAUDE_MODEL`. A model without a price in `/shared/prices.ts`, or a time limit that is not a number, is refused before anything is paid.
 
-- Answers arrive in pieces. The clock measures silence, not the whole answer: even after its first piece, an answer takes about 20 seconds to arrive, and longer for a longer video. A model that is working is left alone, for up to 5 minutes. A main model that goes silent for 20 seconds in the middle is stopped too.
-- The backup may be silent for up to 3 minutes, because there is no third model to ask and waiting is not billed.
-- Google does not bill a request that was refused, or stopped before its first piece. After that it "may be billed" up to the last piece (Google's billing page, 2026-12-22). The program says which of the two it was.
-- The model, its cost, its time and the reason for a switch are printed and saved in `cost.json`.
-- Settings: `GEMINI_MODEL`, `GEMINI_BACKUP_MODEL`, `GEMINI_TIMEOUT_SECONDS`. A model without a price in `/shared/prices.ts`, or a time limit that is not a number, is refused before anything is paid.
+**Product photo that does not fit the video.** Gemini or Claude says for each photo whether it belongs to the video. When it clearly does not, the page shows "Please check" with the reason. The photo stays in the reel, because the owner decides.
 
 **`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown exactly as typed.
 
@@ -374,7 +382,7 @@ All are in use.
 | Sarvam `saaras:v4` | Speech to text: the spoken words with their times, and a second hearing in English | Hindi, Odia, English and mixed speech, word times | Rs 0.49/min + GST for each hearing |
 | Gemini `gemini-3.8-flash` | Watching the video | Accepts video directly | Per 1M tokens: $0.75 in / $3.75 out until 2026-12-31, then $1.50 / $7.50 |
 | Gemini `gemini-3.6-flash` | Backup when 3.8 is busy or silent | Same question, same price | Same as 3.8 |
-| Claude `claude-sonnet-5-6` | English captions and edit plan | Good English from Hindi and Odia, follows a strict JSON format, answered every time so far | Per 1M tokens: $2 in / $10 out |
+| Claude `claude-sonnet-5-6` | English captions and edit plan, and still pictures when Gemini is busy | Good English from Hindi and Odia, follows a strict JSON format, answered every time so far | Per 1M tokens: $2 in / $10 out |
 | Claude `claude-haiku-5-5` | Cheaper option | Same API | Per 1M tokens: $0.10 in / $0.50 out |
 | Remotion | Render | Video made with React, runs locally | Free for individuals and companies up to 3 employees |
 | Supabase | Login, database | Free plan is enough | Free; pauses after 1 week of inactivity |
@@ -394,10 +402,12 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 | Second clip again, made in the web app | 33 s | Rs 0.63 | Rs 4.05 | Rs 4.03 (two tries) | **Rs 8.70** |
 | First clip from the phone (English and Hindi), with English captions. Google was busy, so nobody watched the video | 22 s | Rs 0.39 | - | Rs 3.59 | **Rs 3.97** |
 | First real reel through the live site (Hindi and English). Google was busy, so nobody watched the video | 33 s | Rs 0.64 | - | Rs 5.21 (captions 1.65, two tries for the plan) | **Rs 5.85** |
+| The same clip on 2026-12-23, with Claude looking at 31 still pictures instead of Google | 33 s | Rs 0.64 | - | Rs 6.55 (captions 1.65, pictures 2.79, plan 2.12) | **Rs 7.19** |
 
 - The first three reels are from before the captions were in English only. Gemini had two questions then, now it has one (about Rs 1.40), and Claude writes the captions (about Rs 1.50 for 20 to 25 seconds).
 - Expect about Rs 5 to 8 for a 30 second clip. A re-render costs nothing.
-- An edit plan costs about Rs 2, and gets a second try when the first one breaks a rule.
+- A look by Google costs about Rs 1.40, a look by Claude at still pictures about Rs 2.80.
+- An edit plan costs about Rs 2. A second try is rare since our own code mends small slips.
 - A longer video costs more: about Rs 25 to 30 for 3 minutes of speech (estimated, not measured).
 - Gemini's price doubles on 2027-01-01, which adds about Rs 1.50 per reel.
 
@@ -413,8 +423,8 @@ Measured on this Mac on 2026-12-22 with the second clip (33 s), old and new prog
 | Pictures of the key moments (`--stills`) | 19 s | 10 s |
 
 - The English captions take Claude about 8 s, the edit plan about 10 s per try. Sarvam's two hearings run at the same time and take about 5 s.
-- Gemini's look at the video takes about 20 to 35 s when it answers. When the main model is busy, at most 20 seconds are lost. The backup once waited 58 seconds in Google's own queue. Our program cannot shorten that queue.
-- Measured on 2026-12-23 with a 22 s clip and the real services: 16 s until the English captions were there, and 90 s for the whole reel with the captions already remembered. 31 of these seconds were lost because both models of Google refused.
+- Gemini's look at the video takes about 20 to 35 s when it answers. Claude's look at 31 still pictures took 7 s. When Google is silent, 25 s are lost before that; when it refuses, less than a second.
+- Measured on 2026-12-23 with the 33 s clip, real Claude, and a Google that stayed silent (the slowest case): **132 s** for the whole reel, with the words and captions already remembered, which saves about 15 s.
 - Most of the remaining time (about 32 s) is the drawing of 988 pictures by Remotion.
 - Tested and not worth it: more pictures at the same time (slower), Remotion's newer video part (14% slower), a smaller blurred strip, more encoder threads (no gain).
 
@@ -428,7 +438,7 @@ In the web app, same clip as an iPhone HDR file (25 MB), measured on 2026-12-22 
 | Corrections: a word or two and the price | 32 to 33 s, Rs 0 |
 | The same after the working files on the Mac were deleted | 79 s |
 
-A completely new reel therefore takes about 2 minutes plus the upload. When Google is too busy on the first try, about 5 minutes, because of the 3 minutes of waiting (both added up from the parts, not measured in one go).
+A completely new reel therefore takes about 2.5 to 3 minutes after the upload, also when Google is busy (added up from the parts, not measured in one go).
 
 Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 4.3.5, Zod 4.6.7.
 
@@ -598,7 +608,10 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | Code inserts price and contact details | The AI can never change a number |
 | Captions in English only | The owner's decision for version 1 (2026-12-23): less clutter, and easier to check than Odia or Hindi letters |
 | Claude writes the English from Sarvam's words and Sarvam's own translation | Google's Gemini could listen by itself, and was planned for this. But it was overloaded on 2026-12-22 and three times on 2026-12-23, and the captions are too important to wait for it. The second hearing shows where a word may be wrong |
-| A reel is finished without Gemini's look at the video when Google is still busy on the second try | A finished reel with a clear note is better than no reel |
+| Claude looks at still pictures when Google cannot watch the video, after 25 seconds at most | The owner's wish (2026-12-23). Google was busy in every test that day, and waiting 3 minutes for it was too long. Claude sees the product and the photos well, but no movement and no sound |
+| A busy service never stops a reel. Each step has a simple way to go on, with a clear note | A finished reel with marked places is better than no reel |
+| Our code mends a plan that breaks a small rule | A second question to Claude cost about Rs 2 and 10 seconds, and often broke another rule |
+| A photo that does not fit gives a warning and stays in the reel | The owner's wish. The AI can be wrong, and the owner decides |
 | The cut follows the spoken words, the English is placed afterwards | A word in a translation has no exact time of its own, so it must never decide where the video is cut |
 | Normal preset, with small zoom changes | Chosen by the owner after watching all three versions |
 | Captions are planned from the original sound | Words found by Sarvam can stop a cut, and one transcript works for every cutting style |
@@ -624,7 +637,6 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 - **Vercel Pro** before the app is used for clients, see section 8.
 - The Supabase project is in Ireland. From India, a page therefore opens a little slower than with a project in Mumbai (about 0.2 seconds, estimated). A project cannot move, so changing this means a new project in Mumbai and `bom1` in `web/vercel.json`. If wanted, best before real client data is in it.
 - Watch `/out/phase4-test/reel.mp4`, the first reel made in the browser with the real AI services. The word "Lane" is marked as doubtful there.
-- **Google's "priority" lane** for Gemini, about Rs 1 to 1.50 more per reel, would make it rare that a reel is made without the look at the video. Not needed for now, see "Known problems".
 - Second reel: the video shows one blue cloth, the photo a stack of 12 handkerchiefs. Do Rs 3,000 and Buy 1 Get 1 Free fit that stack?
 - Second reel: the speaker says the details are below, but name and phone are empty. Put them in the Instagram caption.
 - Doubtful words are marked `CHECK` in `/out/final-test/words.txt`. Also check the spelling of the place name there.
@@ -646,10 +658,10 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 - Old browsers may show no preview for a HEIC photo or an HEVC video. The reel itself is not affected.
 - When the face fills the picture, there is little room for graphics, so the price and offer below the chin are small. Hold the phone further away.
 - The first clip has almost no free room at the start, so the hook touches the beard there.
-- The program only warns when the product in the video differs from the photo.
 - The AI plan varies between runs. For the second clip, the product scene was shortened and the place card added by hand in `edit.json`.
-- Google's Gemini is often overloaded: on the evening of 2026-12-22, and at 13:59, 14:10 and 14:20 on 2026-12-23. Both models refused or stayed silent, nothing was billed. This is a lack of room at Google that hits all customers, not a limit of our account. Since 2026-12-23 it can no longer stop a reel in the web app, see "When Gemini is busy". Google's "priority" lane would help too: such requests are not turned away when it is busy. It works with both of our models and is one extra word in the request (`service_tier`), but Gemini then costs 75 to 100% more (Google's page "Priority inference", in preview, read on 2026-12-23).
-- The answer in pieces is proven with the backup model only, because the main model refused. Both use the same connection.
+- Google's Gemini is often overloaded: on the evening of 2026-12-22, and in all tests on 2026-12-23. Both models refused or stayed silent, nothing was billed. This is a lack of room at Google that hits all customers, not a limit of our account. It costs at most 25 seconds now, see "When an AI service is busy". Google's paid "priority" lane (`service_tier`, 75 to 100% more) is not used, by the owner's decision.
+- Claude looks at still pictures only. It cannot see that something is shaky, and a sentence that was said twice is judged from the words alone.
+- The answer in pieces is proven with Gemini's backup model only, because the main model refused. Both use the same connection. The new question with the check of the photos has not been answered by Google yet, only by Claude.
 - Noise reduction can differ very slightly between two runs of the same clip (seen once in 5 runs, about 44 dB below the voice, so it should not be audible). It was already so before. A re-render always uses the saved sound.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
 - Each reel now needs more disk space: about 167 MB instead of 65 MB for a 33 s clip (cut video 58 MB, colour-corrected video 68 MB, finished reel 41 MB). `graded-<code>.mp4` can be deleted at any time.
@@ -665,7 +677,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 6 (now):** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. Idea for speed: let Gemini watch the video while Claude writes the captions, instead of one after the other (about 8 s less).
+1. **Phase 6 (now):** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. The first part, "busy AI", is done.
 
 ### Phases
 
@@ -699,3 +711,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | **Phase 5, code side: ready for Vercel.** Settings for Vercel in the repository (Next.js, only the packages of the web app, Dublin, Node 24). The build stops when one of the six values is missing or a key of the worker is there. `npm run worker` keeps the Mac awake and warns about a second worker. `npm run check` also tests the live site and prints the finished CORS text. One list of settings instead of four. Fixed: with `npm run worker`, Ctrl+C arrived twice and ended the worker too early, and closing the window did the same. The app then said "online" for up to 45 seconds, and a reel in progress could be given back only after 2 minutes. Steps for going online and the phone test written down | Owner request, Phase 5 | `web/vercel.json`, `web/package.json`, `web/next.config.ts`, `shared/settings.ts`, `shared/storage.ts`, `shared/test/`, `scripts/`, `worker/src/worker.ts`, `job.ts`, `reel.ts`, `package.json`, `package-lock.json`, `.env.example`, `PROJECT.md` |
 | 2026-12-23 | **Captions in English only.** Sarvam gives the spoken words of any language with their times and a second hearing in English, Claude writes the English phrase by phrase, and our code puts it on the right times. Gone: the choice of a language (web app, businesses, command line), Gemini's question about the language of each word, and the commands `captions` and `sarvam-test`. Doubts are shown once for each phrase, with what was heard. Caption lines are more even, never run from one phrase into the next, do not end in a small word, and do not flash up when someone speaks fast. Only whole phrases can be cut out as a weak take. **When Google's Gemini stays busy, the web app finishes the reel without its look at the video** and says so in a note. Sample captions now say that they are samples, and so does the page of a test reel. The database is unchanged. Also written down: the steps for going online are done, and the first free test reel went through the live site | The owner's decision for version 1. In the first phone test the captions were in Odia and Hindi and did not match the speech (they were the sample words of the free test), and mixed letters are cluttered and hard to check. Gemini was first planned for the English, but refused three times in one afternoon | `worker/src/captions.ts` (new content), `claude.ts` (new), `sarvam.ts`, `listen.ts`, `gemini.ts`, `analyse.ts`, `planner.ts`, `mock.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cli.ts`, `language.ts` and `sarvam-test.ts` (deleted), `worker/remotion/index.tsx`, `worker/test/`, `shared/pages.ts`, `shared/reels.ts`, `web/app/`, `web/lib/`, `package.json`, `.env.example`, `CLAUDE.md`, `PROJECT.md` |
 | 2026-12-23 | **Phase 5 finished.** The owner's phone test passed, with one real reel over mobile data. No program code changed | The owner confirmed it | `PROJECT.md` |
+| 2026-12-23 | **Phase 6, part 1: a busy AI no longer holds up a reel.** When Google's Gemini does not start to answer within 25 seconds, Claude looks at still pictures from the video. Without Claude's captions the words of Sarvam are used and marked, without a plan a standard edit. No more waiting for 3 minutes. The look runs at the same time as the captions. Our code mends small slips in a plan instead of asking Claude again. New: a warning when a product photo does not fit the video; the photo stays in the reel. The page of the reel and the window of the worker show for every question which AI was asked, its time and its cost, also when it was busy. Warnings that need the owner are shown openly above the video | Owner request. Google was busy in every test on this day, and the first real reel took 6.3 minutes, half of it waiting | `worker/src/analyse.ts`, `claude.ts`, `gemini.ts`, `captions.ts`, `sarvam.ts`, `planner.ts`, `timeline.ts`, `plain.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cut.ts`, `cache.ts`, `mock.ts`, `worker/test/`, `shared/plan.ts`, `shared/reels.ts`, `web/lib/view.ts`, `web/app/(app)/reels/`, `.env.example`, `PROJECT.md` |

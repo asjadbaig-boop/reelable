@@ -29,8 +29,8 @@ export const PRESETS: Record<string, Settings> = {
 
 export async function cutVideo(
   input: string, outBase: string, settings: Settings, extraRemove: Range[] = [],
-  /** Gets the original sound and the places with speech, returns the words that were heard. */
-  listen?: (audio: Float32Array, chunks: Range[], speech: Range[]) => Promise<Transcript & { extraRemove?: Range[] }>,
+  /** Gets the original sound, the places with speech and the upright video, returns the words that were heard. */
+  listen?: (audio: Float32Array, chunks: Range[], speech: Range[], video: string) => Promise<Transcript & { extraRemove?: Range[] }>,
 ) {
   const started = performance.now();
   const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-cut-"));
@@ -44,7 +44,7 @@ export async function cutVideo(
     const padding = settings.padding + (voice.careful ? CAREFUL_PADDING : 0);
     const seconds = p.frames / FPS;
     const heard = [...voice.speech, ...voice.unsure];
-    const transcript = listen && heard.length ? await listen(p.audio, chunkSpeech(heard, seconds), voice.speech) : null;
+    const transcript = listen && heard.length ? await listen(p.audio, chunkSpeech(heard, seconds), voice.speech, p.video) : null;
     const decided = transcript ? speechWithWords(voice.speech, voice.unsure, transcript.words, seconds)
       : { speech: voice.speech, extraRemove: [] };
     const plan = planCuts(decided.speech, p.frames, FPS, { ...settings, padding }, [...extraRemove, ...decided.extraRemove, ...(transcript?.extraRemove ?? [])]);

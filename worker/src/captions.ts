@@ -47,7 +47,8 @@ There are ${words.length} words. Write the captions.`;
 
 /** Claude writes the English. An answer that does not fit the words is refused here, before it is remembered. */
 export async function askEnglish(heard: Heard[], second: string, shop: string): Promise<{ value: Caption[]; usage: Usage }> {
-  const a = await askClaude({ what: "English captions", schema: English, system: CAPTION_RULES, text: englishPrompt(heard, second, shop) });
+  // It writes about 20 words a second. One that is at work is left alone, because what it has written is paid for.
+  const a = await askClaude({ what: "English captions", schema: English, system: CAPTION_RULES, text: englishPrompt(heard, second, shop), seconds: 45 + heard.length * 0.3 });
   if (!a.value) throw new Plain(`Claude's English captions could not be used. ${a.problems.join(" ")}`, { usage: [a.usage] });
   try { makeLines(heard, a.value.captions); } catch (e) { throw new Plain((e as Error).message, { usage: [a.usage] }); }
   return { value: a.value.captions, usage: a.usage };
@@ -108,13 +109,61 @@ export function placeWords(lines: Line[], heard: Heard[]): SpokenWord[] {
   });
 }
 
-/** Only whole phrases can be cut out, because a word in a translation has no exact time. What covers less than two thirds of a phrase leaves it in. */
-export function wholePhrases<T extends { fromWord: number; toWord: number }>(takes: T[], words: SpokenWord[]): T[] {
-  const phrases = [...Map.groupBy(words.map((w, i) => ({ n: i + 1, phrase: w.phrase })), (w) => w.phrase).values()];
+/**
+ * Takes were found by the numbers of the words that were heard. Here they get the numbers of the caption words.
+ * Only whole phrases can be cut out, because a word in a translation has no exact time. What covers less than two thirds of a phrase leaves it in.
+ */
+export function takesInCaptions<T extends { fromWord: number; toWord: number }>(takes: T[], lines: Line[], words: SpokenWord[]): T[] {
   return takes.flatMap((t) => {
-    const cut = phrases.filter((p) => p.filter((w) => w.n >= t.fromWord && w.n <= t.toWord).length * 3 >= p.length * 2).flat();
-    return cut.length ? [{ ...t, fromWord: cut[0].n, toWord: cut.at(-1)!.n }] : [];
+    const cut = lines.flatMap((l, i) => (Math.min(l.to, t.toWord) - Math.max(l.from, t.fromWord) + 1) * 3 >= (l.to - l.from + 1) * 2 ? [i + 1] : []);
+    const own = words.flatMap((w, i) => cut.includes(w.phrase!) ? [i + 1] : []);
+    return own.length ? [{ ...t, fromWord: own[0], toWord: own.at(-1)! }] : [];
   });
+}
+
+const latin = (text: string) => /^[\p{Script=Latin}\p{N}\p{P}\p{S}]+$/u.test(text);
+const MOST_WORDS = 7;
+/** Splits a list into parts of at most `most`, all about equally long. */
+const evenly = <T>(all: T[], most: number): T[][] => { const n = Math.ceil(all.length / most); return Array.from({ length: n }, (_, i) => all.slice(Math.round(i * all.length / n), Math.round((i + 1) * all.length / n))); };
+
+/**
+ * The captions when Claude has no room: Sarvam's own words. Spoken English stays word for word as it was heard, and a word that was heard
+ * differently the second time is marked. For everything else there is only Sarvam's own translation. It has no times, so it is shared out
+ * over the time in which it was spoken, and every line is marked. `parts`: the second hearing, with the second at which each part starts.
+ */
+export function linesWithoutClaude(heard: Heard[], parts: { start: number; text: string }[]): Line[] {
+  if (heard.filter((w) => latin(w.text)).length >= heard.length * 0.9) {
+    const again = new Set(parts.flatMap((p) => p.text.split(/\s+/)).map(plain)), runs: Heard[][] = [];
+    for (const w of heard) { const l = runs.at(-1), b = l?.at(-1); if (l && b && !w.afterPause && w.start - b.end < 0.45 && !/[.?!]$/.test(b.text)) l.push(w); else runs.push([w]); }
+    return runs.flatMap((r) => evenly(r, MOST_WORDS)).map((g) => {
+      const words = g.flatMap((w) => wordsOf(w.text)), other = words.filter((w) => !again.has(plain(w)));
+      return { from: g[0].id, to: g.at(-1)!.id, words, said: words.length === g.length, doubt: other.length ? `Not checked by Claude. Not the same when heard again: ${other.join(", ")}.` : "" };
+    });
+  }
+  const out: Line[] = [];
+  parts.forEach((p, i) => {
+    const own = heard.filter((w) => (i === 0 || w.start >= p.start) && w.start < (parts[i + 1]?.start ?? Infinity));
+    const said = p.text.split(/(?<=[.?!,;:])\s+/).map(wordsOf).filter((w) => w.length).flatMap((w) => evenly(w, MOST_WORDS));
+    if (!own.length) return;
+    // Every line needs at least one heard word.
+    while (said.length > own.length) said.push([...said.pop()!, ...said.pop()!].flat());
+    const long = own.map((w) => Math.max(0.05, w.end - w.start)), all = long.reduce((a, b) => a + b, 0), size = said.map((w) => w.join(" ").length + 2), letters = size.reduce((a, b) => a + b, 0);
+    let from = 0, spoken = 0, written = 0;
+    said.forEach((words, k) => {
+      written += size[k];
+      let to = from, best = Infinity, at = spoken;
+      // The end of a line is where about as much was spoken as is written, better in a pause.
+      for (let j = from; j <= own.length - (said.length - k); j++) {
+        at += long[j];
+        const pause = (own[j + 1]?.start ?? Infinity) - own[j].end > 0.3, off = Math.abs(at / all - written / letters) - (pause ? 0.05 : 0);
+        if (k === said.length - 1 ? j === own.length - 1 : off < best) { best = off; to = j; }
+      }
+      for (let j = from; j <= to; j++) spoken += long[j];
+      out.push({ from: own[from].id, to: own[to].id, words, said: false, doubt: "This is only Sarvam's rough translation, because Claude was busy. Check the words, and that they come at the right moment." });
+      from = to + 1;
+    });
+  });
+  return out;
 }
 
 /** The captions as a numbered list for a question to an AI. */

@@ -51,8 +51,10 @@ export function endingOf(kind: keyof typeof KINDS, name: string, type: string): 
 }
 export const typeOf = (ending: string): string => ({ ...VIDEO, ...PICTURE } as Record<string, string>)[ending] ?? "application/octet-stream";
 
-/** The one note that everybody must see: with it, the notes on the page are open from the start. */
-export const NOT_WATCHED = "Google's Gemini was too busy to watch this video, so the reel was made without that check. Please look closely: if you said a sentence twice, both are still in it, and a graphic may cover something that you hold up.";
+/** Notes that start like this must be seen: the page shows them openly, above everything else. */
+export const PLEASE_CHECK = "Please check: ";
+/** Neither Google nor Claude could look at the video. */
+export const NOT_WATCHED = `${PLEASE_CHECK}the AI services were too busy to look at this video, so the reel was made without that. If you said a sentence twice, both are still in it, and a graphic may cover something that you hold up.`;
 
 export type Status = "uploading" | "queued" | "working" | "done" | "failed";
 /** One line of the table `reels`. */

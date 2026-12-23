@@ -130,6 +130,73 @@ export function fitPlan(plan: Plan, s: Scene): { plan: Plan; timeline: Timeline;
   return { plan, timeline: makeTimeline(plan, s).timeline, problems, leftOut };
 }
 
+/** Stretches of at least 2.4 s without the hook, without the product in the picture and without what is in `used`. `tail`: seconds at the end that stay free. */
+export function freePlaces({ words, seconds, productVisible }: Pick<Scene, "words" | "seconds" | "productVisible">, tail = 2.5, used: Range[] = []) {
+  const busy = [{ start: 0, end: 2.4 }, ...productVisible, { start: seconds - tail, end: seconds }, ...used], out: { from: number; to: number; start: number; end: number }[] = [];
+  words.forEach((w, i) => {
+    if (busy.some((b) => w.start - 0.15 < b.end && b.start < w.end + 0.25)) return;
+    const l = out.at(-1);
+    if (l && l.to === i) { l.to = i + 1; l.end = w.end; } else out.push({ from: i + 1, to: i + 1, start: w.start, end: w.end });
+  });
+  return out.filter((p) => p.end - p.start >= 2.4);
+}
+
+/** Words from number `from` on that last about `long` seconds, but none after number `to`. */
+export function lasting(words: Word[], from: number, to: number, long: number): Span {
+  let b = from; while (b < to && words[b].end - words[from - 1].start < long) b++;
+  return { fromWord: from, toWord: b };
+}
+/** The first word of a free place that is said after `t`, as long as 3 seconds of the place are left. */
+export function firstAfter(words: Word[], place: { from: number; to: number; end: number }, t: number): number {
+  let a = place.from; while (a < place.to && words[a].start <= t && place.end - words[a].start > 3) a++;
+  return a;
+}
+/** The product scene by our own rules: about 4 seconds in the free place nearest to the middle of the video. */
+export function usualScene(s: Pick<Scene, "words" | "seconds" | "productVisible">): Plan["showcases"][number] | null {
+  const middle = s.seconds / 2, far = (p: Range) => Math.abs((p.start + p.end) / 2 - middle), best = freePlaces(s).sort((a, b) => far(a) - far(b))[0];
+  if (!best) return null;
+  const w = lasting(s.words, firstAfter(s.words, best, middle - 2.2), best.to, 4.2), step = (w.toWord - w.fromWord) / 4;
+  return { photo: 1, ...w, priceAtWord: Math.round(w.fromWord + step), offerAtWord: Math.round(w.fromWord + step * 2) };
+}
+
+/** Moves product scenes and offer strips to the nearest place where they are allowed, and gives them a good length. So a plan with a small slip needs no second try, which would cost money and time.
+ *  When the photos of the owner were left out, for example because they show something else, one scene is put back: the owner is warned, but decides. */
+export function mendPlan(plan: Plan, s: Scene): Plan {
+  const n = s.words.length, inside = (w: number) => Math.min(n, Math.max(1, w)), used: Range[] = [];
+  /** `near`: only to a place that shares some of its words. */
+  const move = <T extends Span>(c: T, least: number, most: number, tail: number, gap: number, near = false): T | null => {
+    const from = s.words[inside(c.fromWord) - 1], to = s.words[Math.max(inside(c.toWord), inside(c.fromWord)) - 1];
+    const places = freePlaces(s, tail, used).map((p) => ({ ...p, shared: Math.min(p.end, to.end) - Math.max(p.start, from.start) })).sort((a, b) => b.shared - a.shared), p = places[0];
+    if (!p || (near && p.shared <= 0)) return null;
+    let a = Math.min(p.to, Math.max(p.from, inside(c.fromWord))), b = Math.max(a, Math.min(p.to, inside(c.toWord)));
+    const long = () => s.words[b - 1].end - s.words[a - 1].start + 0.4;
+    while (long() < least && (b < p.to || a > p.from)) if (b < p.to) b++; else a--;
+    while (long() > most && b > a) b--;
+    used.push({ start: s.words[a - 1].start - 0.15 - gap, end: s.words[b - 1].end + 0.25 + gap });
+    return { ...c, fromWord: a, toWord: b };
+  };
+  const wanted = plan.showcases.filter((c) => c.photo <= s.photos).slice(0, 3), usual = s.photos && !wanted.length ? usualScene(s) : null;
+  const showcases = (usual ? [usual] : wanted).flatMap((c) => {
+    const m = move(c, 2.8, 6.4, s.seconds >= 12 ? 2.5 : 0, 0.6);
+    if (!m) return [];
+    const at = (word: number, share: number) => word >= m.fromWord && word <= m.toWord ? word : Math.round(m.fromWord + (m.toWord - m.fromWord) * share);
+    return [{ ...m, priceAtWord: at(c.priceAtWord, 0.25), offerAtWord: at(c.offerAtWord, 0.5) }];
+  });
+  // A strip that has lost its place goes. Only when none is left, one may move further away.
+  const strips = plan.offerStrips.slice(0, 2), close = strips.flatMap((c) => move(c, 2.2, 4.6, 0, 0.4, true) ?? []);
+  return { ...plan, showcases, offerStrips: close.length ? close : strips.slice(-1).flatMap((c) => move(c, 2.2, 4.6, 0, 0.4) ?? []) };
+}
+
+/** Changes every word number in a plan. 0 means "none" and stays. */
+const numbers = (plan: Plan, to: (word: number) => number): Plan => {
+  const one = (w: number) => w ? to(w) : 0, span = <T extends Span>(r: T) => ({ ...r, fromWord: one(r.fromWord), toWord: one(r.toWord) });
+  return { ...plan, hook: { ...span(plan.hook), kickerFrom: one(plan.hook.kickerFrom), kickerTo: one(plan.hook.kickerTo) },
+    showcases: plan.showcases.map((c) => ({ ...span(c), priceAtWord: one(c.priceAtWord), offerAtWord: one(c.offerAtWord) })),
+    offerStrips: plan.offerStrips.map(span), heroWords: plan.heroWords.map(span), zooms: plan.zooms.map(span), highlightWords: plan.highlightWords.map(one) };
+};
+/** The other way round than `renumber`: back to the numbers before the cut. */
+export const oldNumbers = (plan: Plan, order: number[]): Plan => numbers(plan, (w) => order[w - 1]);
+
 /** After cutting, words get new numbers. `order[i]` is the old number of new word i + 1. */
 export function renumber(plan: Plan, order: number[]): Plan {
   const range = <T extends Span>(r: T): T | null => {
