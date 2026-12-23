@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Notice } from "@/components/ui.tsx";
+import { Notice, Offline } from "@/components/ui.tsx";
 import { viewLink } from "@/lib/files.ts";
 import { me, must } from "@/lib/session.ts";
 import { NewReel, type SavedBusiness } from "./form.tsx";
@@ -20,9 +20,9 @@ export default async function New() {
     <div className="mx-auto max-w-2xl">
       <h1 className="text-2xl md:text-3xl">New reel</h1>
       <p className="mt-1 text-soft">{today as number} of {most} reels made today</p>
-      {full && <Notice look="wait" className="mt-5">Today's limit is reached. You can prepare the next reel now and send it tomorrow.</Notice>}
-      {!online && !full && <Notice look="wait" className="mt-5">The editor is offline right now. You can send your reel anyway, it starts as soon as the editor is back.</Notice>}
-      <NewReel businesses={businesses} full={full} />
+      {full && <Notice look="wait" className="mt-5"><strong>Today's limit is reached.</strong> The next reel is possible after midnight. Corrections of your finished reels still work, they are free.</Notice>}
+      {!online && !full && <Offline className="mt-5" />}
+      <NewReel businesses={businesses} full={full} online={online as boolean} />
     </div>
   );
 }

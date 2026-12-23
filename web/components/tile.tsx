@@ -1,6 +1,7 @@
 import { Check, CircleAlert, Clock, Film } from "lucide-react";
 import Link from "next/link";
 import type { Tile } from "@/lib/view.ts";
+import { costText } from "../../shared/money.ts";
 import { Bar, cx, Spinner } from "./ui.tsx";
 
 const BADGE = "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold";
@@ -25,7 +26,7 @@ export function ReelTile({ reel: r, first }: { reel: Tile; first: boolean }) {
         </div>
         <p className="mt-2.5 truncate text-[15px] font-semibold">{r.title}</p>
         {r.about && <p className="truncate text-sm">{r.about}</p>}
-        <p className="text-sm text-soft">{r.when}</p>
+        <p className="text-sm text-soft">{r.when}{r.cost > 0 && <span className="tabular-nums"><span className="sr-only">, AI cost</span> · {costText(r.cost)}</span>}</p>
       </Link>
     </li>
   );

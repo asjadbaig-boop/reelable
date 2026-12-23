@@ -1,5 +1,6 @@
 // Where things go on the 1080x1920 picture. Used by the worker's checks and by Remotion.
 import type { FacePoint } from "./face.ts";
+import type { Range } from "./ranges.ts";
 
 export const W = 1080, H = 1920;
 /** Kept free for Instagram's own buttons and text. Instagram gives no official numbers for normal Reels. */
@@ -37,6 +38,22 @@ export function touches(h: Box, b: Box): boolean {
   const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
   const x = Math.min(b.x + b.w, Math.max(b.x, cx)), y = Math.min(b.y + b.h, Math.max(b.y, cy));
   return ((x - cx) / (h.w / 2)) ** 2 + ((y - cy) / (h.h / 2)) ** 2 < 1;
+}
+
+/** Room between the logo and a face, and the shortest time for which it is worth showing. */
+const LOGO_AIR = 26, LOGO_LEAST = 1.5;
+/** The logo over the video is only there while it is clear of the face. It goes to the top corner where that is longer. `from` and `to`: the time in which it may be there. */
+export function logoPlace(heads: { t: number; box: Box }[], from: number, to: number): { corner: "left" | "right"; times: Range[] } {
+  const [right, left] = (["right", "left"] as const).map((corner) => {
+    const box = { x: (corner === "left" ? SAFE.left : W - SAFE.left - LOGO.w) - LOGO_AIR, y: SAFE.top - LOGO_AIR, w: LOGO.w + 2 * LOGO_AIR, h: LOGO.h + 2 * LOGO_AIR }, times: Range[] = [];
+    let start = from;
+    const free = (end: number) => { if (end - start >= LOGO_LEAST) times.push({ start, end }); };
+    // Faces are looked for a few times a second, so a little time on both sides belongs to each hit.
+    for (const h of heads) if (h.t > from - 0.2 && h.t < to && touches(h.box, box)) { free(h.t - 0.2); start = Math.max(start, h.t + 0.2); }
+    free(to);
+    return { corner, times };
+  }), long = (p: typeof left) => p.times.reduce((n, r) => n + r.end - r.start, 0);
+  return long(left) > long(right) + 0.01 ? left : right;
 }
 
 export type PathPoint = { t: number; piece: number; x: number; y: number; shift: number; chin: number };

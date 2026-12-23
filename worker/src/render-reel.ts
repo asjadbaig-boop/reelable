@@ -12,7 +12,7 @@ import type { SpokenWord } from "./captions.ts";
 import { cutOut } from "./cutout.ts";
 import { ffmpeg, FINISHED, FPS, probe } from "./ffmpeg.ts";
 import { beforeAfter, gradedVideo } from "./grade.ts";
-import { CAPTION, END_AT, END_SECONDS, face, facePath, freeZone, LOGO, pathAt, SAFE, SWEEP, touches, videoPlace, W, zoomAt, type Box } from "./layout.ts";
+import { CAPTION, END_AT, END_SECONDS, face, facePath, freeZone, LOGO, logoPlace, pathAt, SAFE, SWEEP, touches, videoPlace, W, zoomAt, type Box } from "./layout.ts";
 import { mixSound } from "./music.ts";
 import { makePages, type Page } from "../../shared/pages.ts";
 import { joinPieces, KEYFRAMES, PIECE, pieceCount } from "./pieces.ts";
@@ -45,19 +45,14 @@ function spans(times: number[]): string {
   for (const t of times) { const l = out.at(-1); if (l && t - l[1] < 0.4) l[1] = t; else out.push([t, t]); }
   return out.map(([a, b]) => a === b ? a.toFixed(1) : `${a.toFixed(1)}-${b.toFixed(1)}`).join(", ");
 }
-/** The logo goes to the top corner where it touches the face least. */
-export function logoCorner(heads: { box: Box }[]): "left" | "right" {
-  const hits = (x: number) => heads.filter((h) => touches(h.box, { x, y: SAFE.top, ...LOGO })).length;
-  return hits(SAFE.left) < hits(W - SAFE.left - LOGO.w) ? "left" : "right";
-}
 /** Moments (in seconds) when something touches the face. */
-export function coveredMoments(heads: { t: number; box: Box }[], t: Timeline, pages: Page[], zones: NewArrivalProps["zones"], corner: "left" | "right" | null) {
+export function coveredMoments(heads: { t: number; box: Box }[], t: Timeline, pages: Page[], zones: NewArrivalProps["zones"], logo: ReturnType<typeof logoPlace> | null) {
   const out = { captions: [] as number[], graphics: [] as number[], logo: [] as number[] }, inside = (f: number, r: { start: number; end: number }) => f >= r.start && f < r.end;
   const graphics = [...(t.hook ? [{ start: 0, end: t.hook.end, box: zones.hook }] : []), ...t.strips.map((r, i) => ({ ...r, box: zones.strips[i] })), ...t.heroes.map((r, i) => ({ ...r, box: zones.heroes[i] }))];
   for (const f of heads) {
     if (pages.some((p) => inside(f.t, p)) && touches(f.box, { x: CAPTION.left, y: CAPTION.top + 8, w: W - CAPTION.left - CAPTION.right, h: CAPTION.bottom - CAPTION.top })) out.captions.push(f.t);
     if (graphics.some((g) => inside(f.t, g) && touches(f.box, g.box))) out.graphics.push(f.t);
-    if (corner && f.t > (t.hook?.end ?? 0) && touches(f.box, { x: corner === "left" ? SAFE.left : W - SAFE.left - LOGO.w, y: SAFE.top, ...LOGO })) out.logo.push(f.t);
+    if (logo?.times.some((r) => inside(f.t, r)) && touches(f.box, { x: logo.corner === "left" ? SAFE.left : W - SAFE.left - LOGO.w, y: SAFE.top, ...LOGO })) out.logo.push(f.t);
   }
   return out;
 }
@@ -110,7 +105,7 @@ export function seenIn(p: NewArrivalProps, files: Record<string, string>, first:
     zooms: zooms.filter((z) => on({ start: z.start, end: z.end + 0.4 })),
     captions: p.pages.filter(on).map((g) => [g.start, g.end, g.words.map(word)]),
     hook: hook && from <= hookEnd ? [hook, p.zones.hook] : null,
-    logo: p.logo && [art(p.logo.tile), p.logo.corner, from < hookEnd + SETTLED ? hookEnd : "still", scenes.length ? art(p.logo.clean) : null],
+    logo: p.logo && [art(p.logo.tile), p.logo.corner, p.logo.times.flatMap((r, i) => on(r) ? [[i === 0, from < r.start + SETTLED ? r.start : "still", to > r.end - 0.3 ? r.end : "stays"]] : []), scenes.length ? art(p.logo.clean) : null],
     scenes: scenes.map((c) => [c, art(p.photos[c.photo - 1]), deal]),
     strips: strips.flatMap((c, i) => on(c) ? [[c, p.zones.strips[i], deal]] : []),
     heroes: heroes.flatMap((c, i) => on(c) ? [[c.start, c.end, c.icon, c.words.map(word), p.zones.heroes[i]]] : []),
@@ -134,7 +129,7 @@ export async function renderReel(o: { root: string; dir: string; state: State; e
     return z.y > SAFE.top ? { ...z, y: bottom - h, h } : { ...z, h };
   };
   const zones = { hook: zone(0, timeline.hook?.end ?? 0), strips: timeline.strips.map((r) => zone(r.start, r.end)), heroes: timeline.heroes.map((r) => zone(r.start, r.end)) };
-  const heads = facesOnScreen(s.faces, timeline, s.joins), corner = logoCorner(heads.filter((f) => f.t > (timeline.hook?.end ?? 0)));
+  const heads = facesOnScreen(s.faces, timeline, s.joins), place = logoPlace(heads, (timeline.hook?.end ?? 0) + 0.05, seconds + SWEEP);
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), "reel-render-"));
   try {
@@ -158,9 +153,9 @@ export async function renderReel(o: { root: string; dir: string; state: State; e
     const tile = logo && { file: "logo.png", width: logo.width, height: logo.height, tile: logo.background !== null };
     const inputProps: NewArrivalProps = { video: "graded.mp4", speechFrames: s.frames, frames: total, pages, timeline, path: route, joins: s.joins, brand: o.brand,
       callToAction: edit.plan.callToAction, color, ink: inkOn(color), photos, zones,
-      logo: tile && { tile, clean: logoCut ? { file: "logo-cut.png", ...logoCut, tile: false } : tile, corner } };
+      logo: tile && { tile, clean: logoCut ? { file: "logo-cut.png", ...logoCut, tile: false } : tile, ...place } };
 
-    const c = coveredMoments(heads, timeline, pages, zones, tile && corner);
+    const c = coveredMoments(heads, timeline, pages, zones, tile && place);
     for (const [k, v] of Object.entries(c)) if (v.length) note(`The ${k} may touch the face at ${spans(v)} s.`);
 
     const serveUrl = await bundle({ entryPoint: ENTRY, publicDir: pub, outDir: path.join(tmp, "bundle") });

@@ -7,16 +7,19 @@ import { PART_BYTES } from "../../shared/storage.ts";
 import { Refused, sendParts } from "./send.ts";
 
 export type Kind = "raw" | "photo" | "logo" | "business";
-export type Upload = { id: string; kind: Kind; name: string; size: number; preview: string; state: "sending" | "stuck" | "done"; sent: number; key: string; error: string };
+/** `seconds`: length of a video, when this browser can tell. */
+export type Upload = { id: string; kind: Kind; name: string; size: number; preview: string; seconds: number | null; state: "sending" | "stuck" | "done"; sent: number; key: string; error: string };
 export type Fields = Details & { businessId: string | null; keepBusiness: boolean; music: boolean; template: "new_arrival" };
 export type Draft = {
   fields: Fields; uploads: Upload[];
   /** The user has pressed "Make my reel". It is sent by itself when the last upload is done. */
   pressed: boolean; sending: boolean; error: string;
+  /** Trying the same again can help, because only the connection or the server had a problem. */
+  again: boolean;
   /** The number of the reel after it was sent. */
   sent: string | null;
 };
-const EMPTY: Draft = { fields: { businessId: null, keepBusiness: true, businessName: "", phone: "", price: "", offer: "", music: true, template: "new_arrival" }, uploads: [], pressed: false, sending: false, error: "", sent: null };
+const EMPTY: Draft = { fields: { businessId: null, keepBusiness: true, businessName: "", phone: "", price: "", offer: "", music: true, template: "new_arrival" }, uploads: [], pressed: false, sending: false, error: "", again: false, sent: null };
 
 export async function api<T>(path: string, method: string, body: unknown): Promise<T> {
   let r: Response;
@@ -87,19 +90,27 @@ const lengthOf = (url: string) => new Promise<number | null>((done) => {
   const v = document.createElement("video"), end = (n: number | null) => { clearTimeout(late); v.removeAttribute("src"); done(n); }, late = setTimeout(() => end(null), 6000);
   v.preload = "metadata"; v.muted = true; v.onloadedmetadata = () => end(Number.isFinite(v.duration) ? v.duration : null); v.onerror = () => end(null); v.src = url;
 });
-/** What is wrong with a file, before anything is sent. */
-export async function complaint(kind: Kind, file: File, preview: string): Promise<string> {
+/** What is wrong with a file, before anything is sent, and how long a video is. */
+export async function check(kind: Kind, file: File, preview: string): Promise<{ wrong: string; seconds: number | null }> {
+  const seconds = kind === "raw" && file.size ? await lengthOf(preview) : null;
+  return { wrong: complaint(kind, file, seconds), seconds };
+}
+function complaint(kind: Kind, file: File, seconds: number | null): string {
   const most = kind === "raw" ? LIMITS.videoBytes : LIMITS.pictureBytes;
   if (!endingOf(kind === "raw" ? "video" : kind === "photo" ? "picture" : "logo", file.name, file.type)) return kind === "raw" ? "Please choose a video (MP4 or MOV)." : kind === "photo" ? "Please choose a picture (JPG, PNG, WebP or HEIC)." : "Please choose a logo as PNG, JPG or WebP.";
   if (!file.size) return "This file is empty.";
   if (file.size > most) return `This file has ${Math.round(file.size / 1024 / 1024)} MB. The limit is ${most / 1024 / 1024} MB.`;
-  const seconds = kind === "raw" ? await lengthOf(preview) : null;
   return seconds && seconds > LIMITS.videoSeconds + 1 ? `This video is ${(seconds / 60).toFixed(1)} minutes long. The limit is ${LIMITS.videoSeconds / 60} minutes. Please make it shorter first.` : "";
 }
 
 let draft = EMPTY, reel: Promise<string> | null = null, lock: WakeLockSentinel | null = null;
 const listeners = new Set<() => void>(), stops = new Map<string, AbortController>(), files = new Map<string, { file: File; ticket: Parameters<typeof sendFile>[1]["ticket"] }>();
 const busy = () => draft.uploads.some((u) => u.state === "sending");
+/** How much had been sent at some moments of the last 15 seconds. It says how fast the connection is right now. */
+let pace: { at: number; sent: number }[] = [];
+const sentOf = (all: Upload[]) => all.reduce((n, u) => n + u.sent, 0), sizeOf = (all: Upload[]) => all.reduce((n, u) => n + u.size, 0);
+/** What a person can do about it. The technical reason helps nobody on a phone. */
+const inWords = (e: unknown) => e instanceof Refused ? e.message : navigator.onLine ? "The connection broke off. Press Retry, it goes on where it stopped." : "No internet connection. Press Retry when you are online again.";
 
 function change(values: Partial<Draft>) {
   const was = busy();
@@ -128,10 +139,18 @@ async function run(id: string) {
     const reelId = await (reel ??= insist(() => api<{ id: string }>("/api/reels", "POST", {}), new AbortController().signal).then((r) => r.id).catch((e) => { reel = null; throw e; }));
     const key = await sendFile(entry.file, { kind: u.kind, reelId, ticket: entry.ticket, onTicket: (t) => { entry.ticket = t; }, signal: stop.signal,
       // Not more often than the eye can follow.
-      moved: (sent) => { if (Date.now() - shown > 150 || sent === u.size) { shown = Date.now(); changeUpload(id, { sent }); } } });
+      moved: (sent) => {
+        const now = Date.now();
+        if (now - shown <= 150 && sent !== u.size) return;
+        shown = now; changeUpload(id, { sent });
+        const all = sentOf(draft.uploads);
+        // Less than before: a part has to be sent again, or a file was taken out.
+        pace = all < (pace.at(-1)?.sent ?? 0) ? [] : pace.filter((p) => now - p.at < 15_000);
+        pace.push({ at: now, sent: all });
+      } });
     changeUpload(id, { state: "done", key, sent: u.size });
     await send();
-  } catch (e) { if (!stop.signal.aborted) changeUpload(id, { state: "stuck", error: e instanceof Error ? e.message : String(e) }); }
+  } catch (e) { if (!stop.signal.aborted) changeUpload(id, { state: "stuck", error: inWords(e) }); }
 }
 
 /** Sends the reel when the button was pressed and every file has arrived. */
@@ -144,24 +163,25 @@ async function send() {
     const saved = await api<{ businessId: string | null }>(`/api/reels/${id}`, "PUT", { ...f, businessId, rawKey: raw.key, logoKey: businessId ? null : all.find((u) => u.kind === "logo")?.key ?? null, photoKeys: all.filter((u) => u.kind === "photo").map((u) => u.key) });
     // The next reel is most likely for the same business.
     clear(); change({ ...EMPTY, fields: { ...EMPTY.fields, businessId: saved.businessId, businessName: f.businessName, phone: f.phone }, sent: id });
-  } catch (e) { change({ sending: false, pressed: false, error: e instanceof Error ? e.message : String(e) }); }
+  } catch (e) { change({ sending: false, pressed: false, again: !(e instanceof Refused), error: e instanceof Error ? e.message : String(e) }); }
 }
 function clear() {
   for (const s of stops.values()) s.abort();
   for (const u of draft.uploads) URL.revokeObjectURL(u.preview);
-  stops.clear(); files.clear(); reel = null;
+  stops.clear(); files.clear(); reel = null; pace = [];
 }
 
 export const uploads = {
   /** Checks the file and starts sending it at once. Returns what is wrong with it, or nothing. */
   async add(kind: Kind, file: File): Promise<string> {
-    const preview = URL.createObjectURL(file), wrong = await complaint(kind, file, preview);
+    const preview = URL.createObjectURL(file), { wrong, seconds } = await check(kind, file, preview);
     if (wrong) { URL.revokeObjectURL(preview); return wrong; }
     // One video and one logo; a new one takes the place of the old one.
     if (kind !== "photo") for (const old of draft.uploads.filter((u) => u.kind === kind)) uploads.drop(old.id);
     const id = crypto.randomUUID?.() ?? String(Math.random());
     files.set(id, { file, ticket: null });
-    change({ uploads: [...draft.uploads, { id, kind, name: file.name, size: file.size, preview, state: "sending", sent: 0, key: "", error: "" }], error: "" });
+    pace = [];
+    change({ uploads: [...draft.uploads, { id, kind, name: file.name, size: file.size, preview, seconds, state: "sending", sent: 0, key: "", error: "" }], error: "" });
     void run(id);
     return "";
   },
@@ -174,7 +194,8 @@ export const uploads = {
     void send();
   },
   again: (id: string) => void run(id),
-  fill: (values: Partial<Fields>) => change({ fields: { ...draft.fields, ...values }, error: "" }),
+  /** Whoever changes something after "Make my reel" has to look at it once more, so what is sent is always what was confirmed. */
+  fill: (values: Partial<Fields>) => change({ fields: { ...draft.fields, ...values }, error: "", pressed: draft.sending }),
   press() { change({ pressed: true, error: "" }); for (const u of draft.uploads) if (u.state === "stuck") void run(u.id); void send(); },
   /** The page has moved on to the reel that was sent. */
   seen: () => change({ sent: null }),
@@ -184,4 +205,9 @@ export const uploads = {
 const watch = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const useDraft = () => useSyncExternalStore(watch, () => draft, () => EMPTY);
 /** All files together, from 0 to 1. */
-export const partOf = (all: Upload[]) => { const size = all.reduce((n, u) => n + u.size, 0); return size ? all.reduce((n, u) => n + u.sent, 0) / size : 0; };
+export const partOf = (all: Upload[]) => { const size = sizeOf(all); return size ? sentOf(all) / size : 0; };
+/** Seconds until all files have arrived, from the speed of the last seconds. Null as long as it is not known. */
+export function secondsLeft(all: Upload[]): number | null {
+  const a = pace[0], b = pace.at(-1);
+  return a && b && b.at - a.at > 1500 && b.sent > a.sent ? (sizeOf(all) - sentOf(all)) / (b.sent - a.sent) * (b.at - a.at) / 1000 : null;
+}

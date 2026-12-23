@@ -8,7 +8,7 @@
 
 1. First time only: the steps in section 8, "Put the web app online".
 2. On the Mac, run `npm run worker`. This is the editor. The Mac stays awake until Ctrl+C. Leave the window and the lid open and the charger connected.
-3. On the phone, open the live address, log in and press "New reel". Choose the video, photos and logo, type price and offer, and press "Make my reel".
+3. On the phone, open the live address, log in and press "New reel". Choose the video, photos and logo, type price and offer, and press "Make my reel". A sheet shows once more what will be in the reel. Press "Yes, make my reel".
 4. Watch the reel. Correct words, price or offer below it and press "Make the reel again". That is free.
 
 **Make a reel with everything on this Mac**
@@ -46,7 +46,7 @@ A real reel costs about Rs 5 to 8. To try everything for free, write `MOCK_AI=tr
 
 In the web app the video, photos, logo, price and offer come from the page, not from these folders.
 
-`brand.json` looks like this. An empty field is hidden. Text is shown exactly as typed, and nothing else is ever claimed:
+`brand.json` looks like this. An empty field is hidden. Text is shown as typed, only amounts of money get the Indian form (`3000` becomes ₹3,000), and nothing else is ever claimed:
 
 ```json
 { "businessName": "", "price": "₹3,000", "offer": "Buy 1 Get 1 Free", "phone": "" }
@@ -105,7 +105,7 @@ Who gets which keys:
 /worker/assets/models   two small local models: voice detector, face detector
 /worker/assets/music    music for the web app with its licence notes (not in Git)
 /shared                 used by both sides: edit plan form (plan.ts), API prices (prices.ts), caption lines (pages.ts),
-                        what a reel is and all limits (reels.ts), file store (storage.ts), which setting belongs where (settings.ts)
+                        what a reel is, all limits and expected times (reels.ts), prices in Indian form (money.ts), file store (storage.ts), which setting belongs where (settings.ts)
 /supabase/migrations    the database, run once in the SQL Editor of Supabase
 /scripts                npm run dev and npm run check
 /web/test  /worker/test  /shared/test  /supabase/test    automatic tests
@@ -122,14 +122,16 @@ One repository using npm workspaces. One `.env.local` in the root is used by eve
 | Page | What it does |
 | --- | --- |
 | `/login` | Email and password. No sign-up. Every other page needs the login |
-| `/` | All reels with picture and status, "New reel", editor online/offline, how many reels were made today |
-| `/new` | Video (MP4 or MOV, up to 3 minutes and 500 MB), business, up to 6 product photos (also HEIC), price, offer, template, music. Shows the upload of each file. "Make my reel" can be pressed before the uploads are finished |
-| `/reels/[id]` | Live progress. Then Before/After player, Share, Download, notes, music credit, corrections and the AI cost. When it stopped: the reason in plain words, and Retry |
+| `/` | All reels with picture, status and AI cost, "New reel", editor online/offline, how many reels were made today, AI cost of this month. Without any reel: three steps that explain how it works |
+| `/new` | Video (MP4 or MOV, up to 3 minutes and 500 MB), business, up to 6 product photos (also HEIC), price, offer, template, music. Shows the upload of each file with the time that is left. "Make my reel" can be pressed before the uploads are finished. **Then a sheet shows shop name, price, offer, phone and template exactly as they will be in the reel**, and says when the editor is offline or today's limit is reached. Whoever changes something after that sees the sheet again |
+| `/reels/[id]` | Live progress: every step with its usual time, and how long it still takes. Then Before/After player, Share, Download, notes, music credit, corrections and the AI cost. When it stopped: the reason in plain words, and Retry |
 | `/businesses` | Name, logo and phone, saved once and used in every reel |
 
 Designed for a phone first and checked from 320 to 1280 px wide. Light theme, one accent colour, Poppins for headings.
 
-**Corrections** on the reel page: tap a word to change it, empty it to hide it. The captions are in English. Doubtful places are marked with the reason and with what was heard. The play button next to a line plays only that line. Price, offer, business name and phone can be changed too. What you type is used as it is. A word can have up to 60 letters.
+**Corrections** on the reel page: tap a word to change it, empty it to hide it. The captions are in English. Doubtful places are marked with the reason and with what was heard. The play button next to a line plays only that line. Price, offer, business name and phone can be changed too. What you type is used as it is, only amounts in the fields Price and Offer get the Indian form. A word can have up to 60 letters.
+
+**Errors** are one plain sentence. Where trying again can help there is a "Retry": it goes on where an upload stopped, sends the reel again, or makes it again.
 
 ## 5. Database
 
@@ -157,7 +159,7 @@ Both `businesses` and `reels` have a column `language` from before the captions 
 - A busy Google or Claude never stops a reel, see "When an AI service is busy". Only Sarvam does, because without it there are no words: then the reel is tried again after 1 minute. After a crash it is tried again after 20 seconds. It is never tried again by itself when a useless answer was already paid for. Everything else stops at once and says why.
 - A reel that takes more than 30 minutes is stopped. Ctrl+C, or closing the window, gives the reel back to the queue, which does not count as a try.
 
-**Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts.
+**Daily limit:** `DAILY_REEL_LIMIT` new reels for each user, 10 when empty, counted from midnight in India. Corrections and Retry do not count. The worker copies the number into the database when it starts. The page says when the limit is reached and switches the button off. The database checks it too, so a page that was opened earlier cannot get around it (both tested on 2026-12-23).
 
 ## 6. Pipeline
 
@@ -186,9 +188,11 @@ The worker uses the same steps. Files in `/worker/src`:
 | --- | --- |
 | `worker.ts` | Takes reels from the queue, gets and stores the files, saves result and costs, cleans up once an hour |
 | `job.ts` | Makes one reel in its own process, so it can be stopped completely together with its FFmpeg and Chrome |
-| `web-files.ts` | Makes phone photos ready (HEIC, turned, wide colours), makes the small "before" video and the thumbnail |
+| `web-files.ts` | Makes phone photos ready (HEIC, turned, wide colours), makes the small "before" video, the light version of the finished reel (720 x 1280) and the thumbnail |
 | `pieces.ts` | Keeps the drawn video in pieces of 2 seconds. After a correction only the pieces that changed are drawn again. Also used by `npm run rerender` |
 | `plain.ts` | Errors in plain words, whether trying again makes sense, and the time of each step |
+
+Each finished file is sent to R2 at once, while the next one is still being made. The page plays the light version (about 9 MB for 33 seconds). **Share and Download always give the full reel** (about 40 to 60 MB). Reels from before this have no light version, there the full one is played.
 
 What is kept, and for how long:
 
@@ -196,7 +200,7 @@ What is kept, and for how long:
 | --- | --- |
 | Raw video in R2 and on the Mac | 7 days (`RAW_RETENTION_DAYS`) |
 | Cut video, photos, logo copy and "before" video in R2 | 30 days (`CUT_RETENTION_DAYS`). No corrections after that |
-| Finished reel and its thumbnail in R2 | Never |
+| Finished reel, its light version and its thumbnail in R2 | Never |
 | Uploads that were never sent | 1 day |
 | Working files on the Mac, `/out/web/<reel>`, about 250 MB each | 3 days without use. A later correction gets the cut video from R2 again, which takes longer |
 
@@ -229,6 +233,8 @@ How speech is found:
 4. Unsure voice-like sounds, such as a "hmm", are removed (the owner confirmed the one in the first clip is not a word). `gentle` keeps them. With captions on, an unsure sound is kept when Sarvam hears a real word there. Thumps and breaths are never kept.
 5. If the voice is less than 8 dB above the room, the clip counts as noisy: the detector accepts less certain speech and padding grows by 0.1 s.
 6. If no speech is found, nothing is removed.
+
+The cut starts as soon as the words are known, while Claude and Gemini are still working. Only when a weak take has to go as well is it made a second time.
 
 Cuts are placed on whole video frames and rounded away from speech. One frame is exactly 1600 sound samples, so sound and picture cannot drift. Joins in the sound are blended over 20 ms. `planCuts` accepts `extraRemove` ranges for weak takes and filler words later (`--remove 3.2-4.5` uses it now).
 
@@ -308,7 +314,7 @@ Fillers ("hmm", "umm") never appear in captions, and are cut from the video only
 
 **The AI plans, our code draws.** Claude gives word numbers, never times, prices or claims. The hook can only be the owner's offer, the owner's price, or the speaker's own words. The call to action comes from a fixed list. A sound or remark after the last word of the message is cut and printed. A weak take is cut only when Gemini is at least 80% sure and Claude agrees; `--keep-all` brings it back for free.
 
-**Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
+**Face and product stay free.** In the product scene the speaker moves into their own window. Product scenes and offer strips are refused at moments when the product is visible in the video. Hook, strip and large words go to the free room above the head or below the chin, worked out from the face in every moment. The logo takes the top corner that is freer, and is only there while it is clear of the face. When the face fills the picture, it waits for the product scene and the end card. When the face comes close to the camera, the picture moves up so the captions stay below the beard; the strip left at the bottom is filled with a soft stretch of the picture, behind Instagram's own text. Hair may be cropped or touched, the face may not. When there is no free room, the program prints "Look at ..." with the times.
 
 **When an AI service is busy.** A reel is always finished, as long as Sarvam has heard the words. Every question has a short waiting time and a way to go on:
 
@@ -330,7 +336,11 @@ Fillers ("hmm", "umm") never appear in captions, and are cut from the video only
 
 **Product photo that does not fit the video.** Gemini or Claude says for each photo whether it belongs to the video. When it clearly does not, the page shows "Please check" with the reason. The photo stays in the reel, because the owner decides.
 
-**`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown exactly as typed.
+**Prices** (`/shared/money.ts`). In the field Price a bare number is an amount: `3000`, `Rs 3000` and `3000/-` all become ₹3,000, and `125000` becomes ₹1,25,000. In the offer and in the captions only what is marked as money changes ("Rs 500 off", "3000 rupees"), so "Buy 1 Get 1 Free" stays. Only the writing changes, never the amount. The database and `brand.json` keep what was typed.
+
+**Another price in the speech.** When an amount in rupees is said and none is the typed price, the page shows "Please check" with both. It compares again after every correction, so the remark goes when one of them is changed.
+
+**`brand.json`**: `businessName`, `price`, `offer`, `phone`. An empty field is hidden. Text is shown as typed, amounts in Indian form.
 
 **Colour** (`edit.json`, `grade`): `on`, `exposure` (1 = unchanged), `contrast`, `warmth` (0 = unchanged), `saturation`. Measured from the skin, with small limits. Product photos are never changed.
 
@@ -413,7 +423,22 @@ Real numbers from `cost.json`, at Rs 92.4 per dollar. Sarvam's numbers include 1
 
 ### How long it takes
 
-Measured on this Mac on 2026-12-22 with the second clip (33 s), old and new program in turns.
+**A 33 second clip is ready 2 minutes and 5 seconds after the upload** (125 s, measured in the browser on 2026-12-23, raw video 60 MB, Google busy). The goal was less than 5 minutes. For this measurement the real answers of the AI services were saved and given back after their real waiting times, so nothing was paid. Sarvam's words were already remembered, which hides about 5 s.
+
+| Step | Seconds | What decides it |
+| --- | --- | --- |
+| Getting the files from R2 to the Mac | 15 (7 to 22) | Internet connection, 60 MB |
+| Listening | 14 | Preparing the video on the Mac, then Sarvam |
+| English captions | 8 | Claude |
+| Watching the video | 3 | It runs at the same time as the captions. Up to 25 more when Google says nothing |
+| Planning the edit | 9 | Claude |
+| Cutting, faces, colours | 5 | It started during the captions |
+| Drawing captions and graphics | 54 | The Mac, about 1000 pictures |
+| Saving | 16 | Light version, then the rest of the upload to R2 |
+
+What made it faster in Phase 6: the cut starts while the AI services are still working, and every finished file is sent at once (together about 20 s). The rest is mostly drawing, and that would only be faster on a faster computer. The page shows how long it still takes. The usual times are in `STEPS` in `/shared/reels.ts`.
+
+Older measurements on this Mac, from 2026-12-22 with the same clip, old and new program in turns:
 
 | What | Before | Now |
 | --- | --- | --- |
@@ -437,8 +462,6 @@ In the web app, same clip as an iPhone HDR file (25 MB), measured on 2026-12-22 
 | Retry with the real AI services, when words and languages were already paid for and remembered | 145 s |
 | Corrections: a word or two and the price | 32 to 33 s, Rs 0 |
 | The same after the working files on the Mac were deleted | 79 s |
-
-A completely new reel therefore takes about 2.5 to 3 minutes after the upload, also when Google is busy (added up from the parts, not measured in one go).
 
 Package versions seen: Next.js 16.5.3, React 19.3.1, Remotion 4.0.551, Tailwind 4.3.5, Zod 4.6.7.
 
@@ -628,6 +651,11 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 | Settings for Vercel are in the repository | Less to click, nothing to forget, and the worker's large packages are not installed there |
 | The build in Vercel stops when a value is missing, or a key of the worker is there | A mistake shows at once and in plain words, not later on the phone. AI keys do not lie where nobody needs them |
 | The worker itself keeps the Mac awake | One command, and it can never stay awake by mistake after the worker has ended |
+| The cut starts before the plan is there | It is nearly always right, because weak takes are rare. When not, it is thrown away and made again, which costs 4 seconds |
+| A light version for watching, the full one for Share and Download | 9 MB instead of 60 MB on mobile data, and what is posted has full quality |
+| A sheet before each reel | The owner's wish. A wrong price is the most expensive mistake, and it is seen best just before sending |
+| Amounts are written the Indian way by our own code, not by the AI | An AI could change a number, code cannot |
+| The expected time comes from fixed usual times for each step | Simple, and good enough. The page says "about", because nobody can promise more |
 | Own small code for R2 on top of `aws4fetch` | Only a few questions are needed; the official AWS package is many times larger |
 
 ## 11. Known issues and next steps
@@ -653,7 +681,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 - The English captions were checked with real speech in English, Hindi and Odia, with one short clip each (2026-12-23).
 - If the repository is made private while the Vercel plan is Hobby, Vercel refuses new versions until the commits carry an email address that belongs to the owner's GitHub account. Now they carry an automatic one from this Mac.
 - For Supabase, all logins of the live site come from the same few addresses. It allows 30 at once and 150 in 5 minutes, which is plenty for one user.
-- A finished reel has about 40 MB for 35 seconds. That is a lot for mobile data. Planned for Phase 6: a lighter file for watching, the full one for download.
+- A finished reel has about 40 to 60 MB for 35 seconds. Watching uses the light version, but Share and Download need the full one, also on mobile data.
 - Which music is used cannot be chosen in the web app, only on or off.
 - Old browsers may show no preview for a HEIC photo or an HEVC video. The reel itself is not affected.
 - When the face fills the picture, there is little room for graphics, so the price and offer below the chin are small. Hold the phone further away.
@@ -666,7 +694,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 - "Exact" word times inside a phrase come from Sarvam and cannot be measured separately.
 - Each reel now needs more disk space: about 167 MB instead of 65 MB for a 33 s clip (cut video 58 MB, colour-corrected video 68 MB, finished reel 41 MB). `graded-<code>.mp4` can be deleted at any time.
 - With real AI answers the template has only been tested with one photo at a time, one logo and upright videos. Two photos were tried with sample answers.
-- If the speaker says another price than `brand.json`, the program only warns. The owner must decide.
+- If the speaker says another price than the one that was typed, the program only warns. The owner must decide. A price that is said without "rupees" is not noticed.
 - Only two real clips have been tested. Both are quiet, SDR, 478x850 and recorded indoors. HDR, landscape, rotated and noisy cases and HEIC photos were tested with generated or altered files, not with real ones from an iPhone.
 - In very loud noise (voice only about 4 dB above the room) a soft "hmm" can still be cut. Word times from Phase 2 can improve this.
 - Noise reduction makes soft word endings a little softer. It lowers steady noise only, not voices, horns or music.
@@ -677,7 +705,7 @@ Only `/web` is deployed, see "Put the web app online" in section 8.
 
 ### Next steps
 
-1. **Phase 6 (now):** the templates "Offer" and "Shop intro", a lighter video for watching, speed, errors and empty screens, and a short checklist for showing it to a client. The first part, "busy AI", is done.
+1. **Phase 6 (now):** the templates "Offer" and "Shop intro" and a better "New arrival", and a short checklist for showing it to a client. Done: busy AI, speed, prices, the sheet before a reel, errors, expected times and costs.
 
 ### Phases
 
@@ -712,3 +740,4 @@ Payments, credits, public sign-up, Google login, auto-posting, AI voiceover, AI-
 | 2026-12-23 | **Captions in English only.** Sarvam gives the spoken words of any language with their times and a second hearing in English, Claude writes the English phrase by phrase, and our code puts it on the right times. Gone: the choice of a language (web app, businesses, command line), Gemini's question about the language of each word, and the commands `captions` and `sarvam-test`. Doubts are shown once for each phrase, with what was heard. Caption lines are more even, never run from one phrase into the next, do not end in a small word, and do not flash up when someone speaks fast. Only whole phrases can be cut out as a weak take. **When Google's Gemini stays busy, the web app finishes the reel without its look at the video** and says so in a note. Sample captions now say that they are samples, and so does the page of a test reel. The database is unchanged. Also written down: the steps for going online are done, and the first free test reel went through the live site | The owner's decision for version 1. In the first phone test the captions were in Odia and Hindi and did not match the speech (they were the sample words of the free test), and mixed letters are cluttered and hard to check. Gemini was first planned for the English, but refused three times in one afternoon | `worker/src/captions.ts` (new content), `claude.ts` (new), `sarvam.ts`, `listen.ts`, `gemini.ts`, `analyse.ts`, `planner.ts`, `mock.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cli.ts`, `language.ts` and `sarvam-test.ts` (deleted), `worker/remotion/index.tsx`, `worker/test/`, `shared/pages.ts`, `shared/reels.ts`, `web/app/`, `web/lib/`, `package.json`, `.env.example`, `CLAUDE.md`, `PROJECT.md` |
 | 2026-12-23 | **Phase 5 finished.** The owner's phone test passed, with one real reel over mobile data. No program code changed | The owner confirmed it | `PROJECT.md` |
 | 2026-12-23 | **Phase 6, part 1: a busy AI no longer holds up a reel.** When Google's Gemini does not start to answer within 25 seconds, Claude looks at still pictures from the video. Without Claude's captions the words of Sarvam are used and marked, without a plan a standard edit. No more waiting for 3 minutes. The look runs at the same time as the captions. Our code mends small slips in a plan instead of asking Claude again. New: a warning when a product photo does not fit the video; the photo stays in the reel. The page of the reel and the window of the worker show for every question which AI was asked, its time and its cost, also when it was busy. Warnings that need the owner are shown openly above the video | Owner request. Google was busy in every test on this day, and the first real reel took 6.3 minutes, half of it waiting | `worker/src/analyse.ts`, `claude.ts`, `gemini.ts`, `captions.ts`, `sarvam.ts`, `planner.ts`, `timeline.ts`, `plain.ts`, `reel.ts`, `job.ts`, `worker.ts`, `cut.ts`, `cache.ts`, `mock.ts`, `worker/test/`, `shared/plan.ts`, `shared/reels.ts`, `web/lib/view.ts`, `web/app/(app)/reels/`, `.env.example`, `PROJECT.md` |
+| 2026-12-23 | **Phase 6, part 2: faster, and the app polished.** The cut starts while the AI services are still working, and each finished file is sent at once: a 33 second clip is ready 125 s after the upload. The page plays a light version, Share and Download give the full reel. Prices in Indian form (₹3,000) in the video, the app and the AI captions. A sheet shows shop name, price, offer, phone and template before a reel is made, and says when the editor is offline. A warning when another price is said than was typed. The logo never lies on the face any more. Time left for uploads and for every step. AI cost on each reel and for the month. Plain errors with Retry, a helpful first screen. The daily limit was tested in the page and in the database | Owner request, Phase 6 | `shared/money.ts` (new), `shared/reels.ts`, `shared/test/`, `worker/src/cut.ts`, `reel.ts`, `job.ts`, `worker.ts`, `web-files.ts`, `layout.ts`, `render-reel.ts`, `ffmpeg.ts`, `render.ts`, `face.ts`, `grade.ts`, `plain.ts`, `worker/remotion/new-arrival.tsx`, `worker/test/`, `web/app/(app)/`, `web/components/`, `web/lib/`, `PROJECT.md` |

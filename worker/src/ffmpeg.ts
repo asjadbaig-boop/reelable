@@ -9,24 +9,27 @@ export const FINISHED = { codec: "h264", x264Preset: "veryfast", crf: 16, muted:
 const ffmpegPath = () => process.env.FFMPEG_PATH || "ffmpeg";
 const ffprobePath = () => process.env.FFPROBE_PATH || "ffprobe";
 
-/** Run a program. `onData` receives stdout as it arrives; otherwise stdout is returned. */
-export function run(cmd: string, args: string[], onData?: (b: Buffer) => void) {
+/** Run a program. `onData` receives stdout as it arrives; otherwise stdout is returned. `signal` stops it in the middle. */
+export function run(cmd: string, args: string[], onData?: (b: Buffer) => void, signal?: AbortSignal) {
   return new Promise<{ stdout: Buffer; stderr: string }>((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
     const out: Buffer[] = [];
     let err = "";
     p.stdout.on("data", (b: Buffer) => (onData ? onData(b) : out.push(b)));
     p.stderr.on("data", (b: Buffer) => { err = (err + b).slice(-200_000); });
-    p.on("error", (e: NodeJS.ErrnoException) => reject(e.code === "ENOENT"
-      ? new Error(`Could not find "${cmd}". Install FFmpeg or set FFMPEG_PATH and FFPROBE_PATH in .env.local.`) : e));
+    p.on("error", (e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") reject(new Error(`Could not find "${cmd}". Install FFmpeg or set FFMPEG_PATH and FFPROBE_PATH in .env.local.`));
+      // Stopped on purpose: "close" follows as soon as the program is really gone.
+      else if (!signal?.aborted) reject(e);
+    });
     p.on("close", (code) => code === 0
       ? resolve({ stdout: Buffer.concat(out), stderr: err })
-      : reject(new Error(`${cmd} failed (${code}):\n${err.trim().split("\n").slice(-12).join("\n")}`)));
+      : reject(signal?.aborted ? signal.reason : new Error(`${cmd} failed (${code}):\n${err.trim().split("\n").slice(-12).join("\n")}`)));
   });
 }
 
-export const ffmpeg = (args: string[], onData?: (b: Buffer) => void) =>
-  run(ffmpegPath(), ["-hide_banner", "-nostdin", "-y", ...args], onData);
+export const ffmpeg = (args: string[], onData?: (b: Buffer) => void, signal?: AbortSignal) =>
+  run(ffmpegPath(), ["-hide_banner", "-nostdin", "-y", ...args], onData, signal);
 
 export type Probe = {
   width: number; height: number; rotation: number; fps: number; codec: string; pixFmt: string;

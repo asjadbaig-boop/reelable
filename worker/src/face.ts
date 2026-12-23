@@ -10,7 +10,7 @@ const MODEL = path.join(import.meta.dirname, "../assets/models/yunet.onnx");
 export type FacePoint = { t: number; x: number; y: number; w?: number; h?: number };
 
 /** Find the main face a few times per second with a small local model. */
-export async function findFaces(video: string, width: number, height: number, fps = FACE_FPS): Promise<FacePoint[]> {
+export async function findFaces(video: string, width: number, height: number, fps = FACE_FPS, signal?: AbortSignal): Promise<FacePoint[]> {
   const session = await ort.InferenceSession.create(MODEL, { logSeverityLevel: 3 });
   const scale = SIZE / Math.max(width, height);
   const w = Math.round(width * scale), h = Math.round(height * scale);
@@ -57,7 +57,7 @@ export async function findFaces(video: string, width: number, height: number, fp
       const t = index++ / fps;
       work = work.then(() => detect(frame, t));
     }
-  });
+  }, signal);
   await work;
   return points;
 }

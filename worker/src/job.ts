@@ -12,10 +12,11 @@ import { probe } from "./ffmpeg.ts";
 import { creditFor } from "./music.ts";
 import { explain, Plain, type Cost, type Listener } from "./plain.ts";
 import { finishReel, makeReel, root } from "./reel.ts";
-import { beforeVideo, readyPicture, thumbnail } from "./web-files.ts";
+import { beforeVideo, lightVersion, readyPicture, thumbnail } from "./web-files.ts";
 
-export type Order = { job: "full" | "rerender"; dir: string; music: boolean };
-export type Report = { step: Parameters<NonNullable<Listener["step"]>> } | { paid: Cost } | { done: { notes: string[]; credit: string; seconds: number } } | { failed: ReturnType<typeof explain> };
+/** `early`: whoever gave the order wants to hear about each finished file at once. */
+export type Order = { job: "full" | "rerender"; dir: string; music: boolean; early?: boolean };
+export type Report = { step: Parameters<NonNullable<Listener["step"]>> } | { paid: Cost } | { ready: string } | { done: { notes: string[]; credit: string; seconds: number } } | { failed: ReturnType<typeof explain> };
 
 /** The settings a job may see: never the keys of the database and the bucket, and for corrections no AI key either, so a paid call is impossible. */
 export const settingsFor = (job: Order["job"], env: NodeJS.ProcessEnv) =>
@@ -53,9 +54,10 @@ export async function runJob(o: Order, listener: Listener): Promise<{ notes: str
     if (p.duration > LIMITS.videoSeconds + 1) throw new Plain(`This video is ${Math.floor(p.duration / 60)}:${String(Math.floor(p.duration % 60)).padStart(2, "0")} minutes long. The limit is ${LIMITS.videoSeconds / 60} minutes. Please make it shorter and upload it again.`);
     [made] = await Promise.all([
       makeReel(raw, o.dir, assets, { music: o.music, musicDir: path.join(root, "worker/assets/music"), fit: true, listener }),
-      beforeVideo(raw, path.join(o.dir, "before.mp4"))]);
+      beforeVideo(raw, path.join(o.dir, "before.mp4")).then(() => listener.ready?.("before.mp4"))]);
   }
-  await thumbnail(reel, path.join(o.dir, "thumb.jpg"));
+  listener.ready?.("reel.mp4");
+  await Promise.all([thumbnail(reel, path.join(o.dir, "thumb.jpg")), lightVersion(reel, path.join(o.dir, "watch.mp4"))]);
   const { music }: Edit = JSON.parse(await readFile(path.join(o.dir, "edit.json"), "utf8")), track = path.join(root, music.file);
   return { notes: made.notes, credit: music.on && music.file && existsSync(track) ? await creditFor(track) : "", seconds: (await probe(reel)).duration };
 }
@@ -65,7 +67,7 @@ if (import.meta.main && process.send) {
   process.on("disconnect", () => endJob(process.pid, os.tmpdir()));
   const tell = (r: Report) => new Promise<void>((done) => process.send!(r, () => done()));
   process.once("message", async (o: Order) => {
-    try { await tell({ done: await runJob(o, { step: (...step) => void tell({ step }), paid: (paid) => void tell({ paid }) }) }); }
+    try { await tell({ done: await runJob(o, { step: (...step) => void tell({ step }), paid: (paid) => void tell({ paid }), ...(o.early && { ready: (ready) => void tell({ ready }) }) }) }); }
     catch (e) { console.error(e); await tell({ failed: explain(e) }); }
     process.exit(0);
   });

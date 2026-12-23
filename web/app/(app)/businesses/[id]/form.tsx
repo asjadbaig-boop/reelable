@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Picker } from "@/components/files.tsx";
 import { Bar, button, card, cx, Field, input, Notice, Spinner } from "@/components/ui.tsx";
 import { deleteBusiness, saveBusiness, type Result } from "@/lib/actions.ts";
-import { complaint, sendFile } from "@/lib/draft.ts";
+import { check, sendFile } from "@/lib/draft.ts";
+import { Refused } from "@/lib/send.ts";
 
 type Logo = { preview: string; key: string | null; part: number | null };
 const NO_ANSWER: Result = { error: "No answer from the server. Please try again." };
@@ -18,14 +19,14 @@ export function BusinessForm(b: { id: string | null; name: string; phone: string
   const choose = async ([file]: File[]) => {
     if (!file) return;
     stop.current?.abort(); setLogoError("");
-    const preview = URL.createObjectURL(file), wrong = await complaint("business", file, preview);
+    const preview = URL.createObjectURL(file), { wrong } = await check("business", file, preview);
     if (wrong) { setLogoError(wrong); return; }
     const mine = stop.current = new AbortController();
     setLogo({ preview, key: null, part: 0 });
     try {
       const key = await sendFile(file, { kind: "business", reelId: null, ticket: null, onTicket: () => {}, signal: mine.signal, moved: (n) => setLogo({ preview, key: null, part: Math.floor(n / file.size * 100) }) });
       setLogo({ preview, key, part: null });
-    } catch (e) { if (!mine.signal.aborted) { setLogo(null); setLogoError(e instanceof Error ? e.message : String(e)); } }
+    } catch (e) { if (!mine.signal.aborted) { setLogo(null); setLogoError(e instanceof Refused ? e.message : "The logo did not arrive. Please check your connection and choose it again."); } }
   };
   // After a success the server opens the list, so nothing comes back from these two.
   const save = () => start(async () => setResult(name.trim() ? await saveBusiness({ id: b.id, name, phone, logoKey: logo?.key ?? null }).catch(notMoved) ?? {} : { error: "Please enter the name of the business." }));

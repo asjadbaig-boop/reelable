@@ -39,6 +39,10 @@ export function Notice({ look, children, className }: { look: keyof typeof LOOKS
   );
 }
 
+/** Before a reel is sent: what happens when nobody is there to make it. */
+export const Offline = ({ className }: { className?: string }) => (
+  <Notice look="wait" className={className}><strong>Editor offline.</strong> The computer that makes the reels is not running right now. You can still send your reel: it is saved, waits, and starts by itself as soon as the editor is back.</Notice>);
+
 export function Bar({ value, label, className }: { value: number; label: string; className?: string }) {
   return (
     <div role="progressbar" aria-label={label} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} className={cx("h-2 overflow-hidden rounded-full bg-line", className)}>
@@ -56,7 +60,7 @@ export function Empty({ icon, title, children, action }: { icon: ReactNode; titl
     <div className={cx(card, "mx-auto grid max-w-lg justify-items-center gap-3 px-6 py-12 text-center")}>
       <span className="grid size-14 place-items-center rounded-2xl bg-accent-pale text-accent">{icon}</span>
       <h2 className="mt-2 text-xl">{title}</h2>
-      <p className="max-w-sm text-soft">{children}</p>
+      <div className="max-w-sm text-soft">{children}</div>
       {action && <div className="mt-3">{action}</div>}
     </div>
   );

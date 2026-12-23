@@ -42,5 +42,8 @@ export async function beforeVideo(input: string, output: string) {
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-ac", "2", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", output]);
 }
 
+/** The finished reel for watching in the app. It is much smaller, so it starts at once on mobile data. Share and Download take the full one. */
+export const lightVersion = (reel: string, output: string) => ffmpeg(["-i", reel, "-vf", "scale=720:-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output]);
+
 /** A picture from the title at the start. */
 export const thumbnail = (reel: string, output: string) => ffmpeg(["-ss", "1.2", "-i", reel, "-frames:v", "1", "-vf", "scale=540:-2", "-update", "1", "-q:v", "4", output]);

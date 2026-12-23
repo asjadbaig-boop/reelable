@@ -40,5 +40,5 @@ export const listTimes = (times: Partial<Record<string, number>>) => Object.entr
 
 /** One question to an AI service: who, what for, how long and at what cost. `paidNow` is false when a saved answer was used again. `inr` 0 with a `note`: nobody answered, and why. */
 export type Cost = { service: string; what: string; inr: number; paidNow: boolean; seconds?: number; note?: string };
-/** Whoever wants to follow a job: the worker for the web app. On the command line the printed lines are enough. */
-export type Listener = { step?: (step: Step, part: number) => void; paid?: (c: Cost) => void };
+/** Whoever wants to follow a job: the worker for the web app. On the command line the printed lines are enough. `ready`: this file in the folder is finished and can be sent off. */
+export type Listener = { step?: (step: Step, part: number) => void; paid?: (c: Cost) => void; ready?: (file: string) => void };

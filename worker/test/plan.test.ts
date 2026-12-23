@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Brand, Plan, upgradePlan } from "../../shared/plan.ts";
 import { cutPixels } from "../src/cutout.ts";
-import { face, facePath, freeZone, head, pathAt, SAFE, touches, videoPlace, zoomAt, CAPTION, DEAL, PANEL, PRODUCT, W } from "../src/layout.ts";
+import { face, facePath, freeZone, head, logoPlace, pathAt, SAFE, touches, videoPlace, zoomAt, CAPTION, DEAL, PANEL, PRODUCT, W } from "../src/layout.ts";
 import { explain, Plain } from "../src/plain.ts";
-import { captionPages, inkOn, keyMoments, logoCorner, seenIn } from "../src/render-reel.ts";
-import { removedRanges } from "../src/reel.ts";
+import { captionPages, inkOn, keyMoments, seenIn } from "../src/render-reel.ts";
+import { otherPrice, removedRanges } from "../src/reel.ts";
 import { standardPlan } from "../src/planner.ts";
 import { cuesFor, effectTrack } from "../src/sfx.ts";
 import { fitPlan, freePlaces, makeTimeline, mendPlan, oldNumbers, renumber, type Scene } from "../src/timeline.ts";
@@ -108,7 +108,7 @@ test("only the pieces in which something changed get a new name", () => {
     const b = { businessName: "Shop", price: o.price ?? "10", offer: o.offer ?? "Free", phone: o.phone ?? "1" };
     return { video: "v", speechFrames: 600, frames: 720, path: [], joins: [], color: "#111111", ink: "#ffffff", callToAction: "x", brand: b, photos: [{ file: "p", width: 1, height: 1, cutout: true }],
       pages: [page("a", 6), page(o.word ?? "b", 14.5)], zones: { hook: box, strips: [], heroes: [] },
-      logo: { tile: { file: "tile", width: 1, height: 1, tile: true }, clean: { file: "clean", width: 1, height: 1, tile: false }, corner: "left" },
+      logo: { tile: { file: "tile", width: 1, height: 1, tile: true }, clean: { file: "clean", width: 1, height: 1, tile: false }, corner: "left", times: [{ start: b.offer ? 2.35 : 0.05, end: 20.3 }] },
       timeline: { hook: b.offer ? { kind: "offer", text: b.offer, kicker: "", end: 2.3 } : null, showcases: [{ photo: 1, start: 8.5, end: 11, price: 9, offer: 10 }], strips: [], heroes: [], zooms: [] } };
   };
   const names = (p: any, f = files) => Array.from({ length: 12 }, (_, i) => JSON.stringify(seenIn(p, f, i * 60, i * 60 + 59))), first = names(reel());
@@ -118,6 +118,11 @@ test("only the pieces in which something changed get a new name", () => {
   // Without an offer the title goes, so the logo comes in earlier.
   assert.deepEqual(changed(names(reel({ offer: "" }))), [0, 1, 2, 3, 4, 5, 10, 11]);
   assert.deepEqual(changed(names(reel(), { ...files, p: "other photo" })), [4, 5, 10, 11]); assert.equal(changed(names(reel(), { ...files, v: "other colours" })).length, 12);
+});
+test("a price that is said differently is pointed out, until one of the two is corrected", () => {
+  assert.deepEqual(otherPrice("₹3,000", "it costs 3,000 rupees today"), []); assert.deepEqual(otherPrice("₹3,000", "worth ₹5,000 now only 3000 rupees"), []);
+  assert.deepEqual(otherPrice("₹3,000", "come to our shop"), []); assert.deepEqual(otherPrice("", "only 2500 rupees"), []);
+  assert.match(otherPrice("₹3,000", "only 2500 rupees, yes 2500 rupees")[0], /^Please check: you typed the price ₹3,000, but in the video ₹2,500 is said\.$/);
 });
 test("the owner reads plain words; only free problems are tried again by themselves", () => {
   const usage = [{ service: "x", what: "y", inputTokens: 1, outputTokens: 1, costUsd: 0.01 }];
@@ -156,7 +161,11 @@ test("graphics get the free room and stay in the safe area", () => {
     assert.ok(faces.every((f) => above ? head(f).y >= z.y + z.h : face(f).y + face(f).h <= z.y));
   }
   assert.ok(DEAL.x + DEAL.w <= W - SAFE.right && DEAL.y + DEAL.h <= CAPTION.top && PRODUCT.x + PRODUCT.w < PANEL.x && PANEL.x + PANEL.w <= W - SAFE.left);
-  assert.equal(logoCorner([{ box: { x: 0, y: 200, w: 500, h: 500 } }]), "right"); assert.equal(logoCorner([{ box: { x: 700, y: 200, w: 380, h: 500 } }]), "left");
+  const at = (x: number, w: number, from: number, to: number) => Array.from({ length: Math.round((to - from) * 6) }, (_, i) => ({ t: from + i / 6, box: { x, y: 200, w, h: 500 } }));
+  assert.deepEqual(logoPlace(at(0, 500, 0, 10), 2, 10), { corner: "right", times: [{ start: 2, end: 10 }] }); assert.deepEqual(logoPlace(at(700, 380, 0, 10), 2, 10), { corner: "left", times: [{ start: 2, end: 10 }] });
+  // A face that fills the picture: the logo waits until there is room, and a short gap is not worth it.
+  assert.deepEqual(logoPlace(at(100, 880, 0, 10), 2, 10).times, []);
+  const some = logoPlace([...at(100, 880, 0, 4), ...at(100, 880, 5, 6)], 2, 10); assert.equal(some.times.length, 1); assert.ok(some.times[0].start > 6 && some.times[0].start < 6.3 && some.times[0].end === 10);
 });
 test("large words replace the caption, and no line runs across them", () => {
   const w = words.map((x) => ({ ...x, start: x.start * 0.4, end: x.start * 0.4 + 0.35 })) as any, h = { start: 1.15, end: 2.6, icon: "none" as const, words: w.slice(3, 5), from: 4, to: 5 };

@@ -5,14 +5,16 @@ import { Refusal, route } from "@/lib/api.ts";
 import { storage } from "@/lib/files.ts";
 import { must, plainError } from "@/lib/session.ts";
 import { mustBeMine } from "@/lib/uploads.ts";
+import type { Progress } from "@/lib/view.ts";
 
 type Params = { id: string };
 const Id = z.uuid();
 
 export const GET = route<Params>(async ({ me, params }) => {
-  const id = Id.safeParse(params.id), row = id.success && (await me.db.from("reels").select("status, job, step, progress, error").eq("id", id.data).maybeSingle()).data;
+  const id = Id.safeParse(params.id), row = id.success && (await me.db.from("reels").select("status, job, step, progress, error, video_seconds").eq("id", id.data).maybeSingle()).data;
   if (!row) throw new Refusal("This reel was not found.", 404);
-  return { ...row, online: await must("ask for the editor", me.db.rpc("editor_online")) };
+  const { video_seconds: length, ...now } = row;
+  return { ...now, length, online: await must("ask for the editor", me.db.rpc("editor_online")) } satisfies Progress;
 });
 
 const NewReel = Details.extend({

@@ -1,7 +1,7 @@
 // Makes small test videos in a temporary folder and runs the whole tool on them.
 // HDR tests need ffmpeg-full (FFMPEG_PATH); they are skipped otherwise.
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -47,6 +47,27 @@ test("joins have no click and keep the exact length", () => {
 });
 
 describe("whole tool", { concurrency: 3 }, () => {
+  test("the cut starts while the AI services still think, and is thrown away only when something else goes in the end", async () => {
+    const f = await make("early.mp4", ["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=4", "-f", "lavfi", "-i", "anoisesrc=a=0.3:d=4:r=48000", "-c:a", "aac"]);
+    // Everything counts as speech here, so somebody is asked for the words.
+    const all = { ...PRESETS.normal, speechThreshold: 0, noiseLevel: -100, denoise: 0 }, words = (extraRemove: { start: number; end: number }[]) => ({ words: [{ text: "hello", start: 0.5, end: 3.5 }], text: "", language: "", languageProbability: null, costInr: 0, extraRemove }) as never;
+    const out = path.join(dir, "early"), was = path.join(out, "cut.mp4"), left = async () => (await readdir(out)).sort();
+    const run = async (first: { start: number; end: number }[], then: { start: number; end: number }[] | Error) => {
+      const seen: string[] = [];
+      const r = await cutVideo(f, path.join(out, "cut"), all, [], async (_a, _c, _s, _v, early) => { early(words(first)); await new Promise((ok) => setTimeout(ok, 300)); if (then instanceof Error) throw then; return words(then); },
+        async (video) => { seen.push(path.basename(video)); return (await probe(video)).duration; });
+      return { seen, long: r.after! };
+    };
+    const same = await run([{ start: 1, end: 2 }], [{ start: 1, end: 2 }]);
+    assert.deepEqual(same.seen, ["cut-part.mp4"]); assert.ok(Math.abs(same.long - 3) < 0.1, `${same.long}`); await checkOutput(was, same.long);
+    const more = await run([{ start: 1, end: 2 }], [{ start: 1, end: 3 }]);
+    assert.ok(Math.abs(more.long - 2) < 0.1, `${more.long}`); await checkOutput(was, more.long);
+    // A wrong key, for example: the older cut in this folder is still the same, and nothing is left behind.
+    const before = await readFile(was);
+    await assert.rejects(run([{ start: 0, end: 1 }], new Error("wrong key")), /wrong key/);
+    assert.ok(before.equals(await readFile(was))); assert.deepEqual(await left(), ["cut.json", "cut.mp4"]);
+  });
+
   test("picture and sound stay together across cuts", async () => {
     // A white flash and a beep at 1, 3, 5, 7 and 9 s. Cut 1.5-2.5 and 5.4-6.7 (snapped to frames).
     const on = [1, 3, 5, 7, 9].map((t) => `between(t,${t},${t + 0.0999})`).join("+");

@@ -7,11 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { percent, STEPS, type Reel, type Step } from "../../shared/reels.ts";
+import { guess, percent, STEPS, stepSeconds, watchKey, type Reel, type Step } from "../../shared/reels.ts";
 import { AI_KEYS } from "../../shared/settings.ts";
 import { openStorage } from "../../shared/storage.ts";
 import { saveJson } from "./assets.ts";
 import { writeWords } from "./captions.ts";
+import { probe } from "./ffmpeg.ts";
 import { endJob, settingsFor, TMP, type Order, type Report } from "./job.ts";
 import { explain, listTimes, Plain, stopwatch, type Cost } from "./plain.ts";
 import type { State } from "./reel.ts";
@@ -95,7 +96,7 @@ async function fillFolder(reel: Reel, dir: string, signal: AbortSignal, progress
 }
 
 /** Runs the job in its own process, which can be stopped completely together with its FFmpeg and Chrome. */
-async function runChild(order: Order, id: string, signal: AbortSignal, on: { step: (step: Step, part: number) => void; paid: (c: Cost) => void }): Promise<Extract<Report, { done: unknown }>["done"]> {
+async function runChild(order: Order, id: string, signal: AbortSignal, on: { step: (step: Step, part: number) => void; paid: (c: Cost) => void; ready: (file: string) => void }): Promise<Extract<Report, { done: unknown }>["done"]> {
   // Its temporary files get their own place, so nothing stays behind when it is stopped in the middle.
   const tmp = await mkdtemp(path.join(os.tmpdir(), `${TMP}${process.pid}-${id}-`)), log = openSync(path.join(order.dir, "log.txt"), "a");
   try {
@@ -105,7 +106,7 @@ async function runChild(order: Order, id: string, signal: AbortSignal, on: { ste
       const kill = () => endJob(child.pid!, tmp);
       signal.addEventListener("abort", kill);
       child.on("message", (r: Report) => {
-        if ("step" in r) on.step(...r.step); else if ("paid" in r) on.paid(r.paid);
+        if ("step" in r) on.step(...r.step); else if ("paid" in r) on.paid(r.paid); else if ("ready" in r) on.ready(r.ready);
         else if ("done" in r) resolve(r.done); else reject(Object.assign(new Error(r.failed.text), r));
       });
       child.on("error", reject);
@@ -121,10 +122,10 @@ async function make(reel: Reel, stop: AbortController) {
   say(`${full ? "New reel" : "Corrections"} started${reel.attempts > 1 ? ` (try ${reel.attempts})` : ""}.`);
 
   // How far it is. Steps that cannot say so move on slowly by themselves, because a bar that stands still looks broken.
-  let step: Step = "files", part = 0, since = Date.now(), shown = 0, over = false;
+  let step: Step = "files", part = 0, since = Date.now(), shown = 0, over = false, seconds = full ? null : reel.video_seconds;
   const watch = stopwatch<Step>("files");
   const go = (s: Step, p = 0) => { if (s !== step) { step = s; since = Date.now(); watch.to(s); say(STEPS[s].label); } part = p; };
-  const progress = () => shown = Math.max(shown, percent(step, part || 1 - Math.exp((since - Date.now()) / 1000 / STEPS[step].seconds), reel.job));
+  const progress = () => shown = Math.max(shown, percent(step, part || guess((Date.now() - since) / 1000, stepSeconds(step, seconds)), reel.job, seconds));
   const beats = (async () => {
     while (!over) {
       const { data, error } = await db.rpc("beat", { p_claim: claim, p_step: step, p_progress: progress() });
@@ -134,33 +135,50 @@ async function make(reel: Reel, stop: AbortController) {
   })();
   const longest = setTimeout(() => stop.abort(new Plain("Making this reel took far too long, so it was stopped. Press Retry.")), LONGEST);
   /** Changes the reel only while it is still ours. */
-  const save = async (values: object) => {
-    const mine = await ask("save the reel", () => db.from("reels").update({ claim: null, step: "", ...values }).eq("id", reel.id).eq("claim", claim).select("id"));
+  const change = async (values: object) => {
+    const mine = await ask("save the reel", () => db.from("reels").update(values).eq("id", reel.id).eq("claim", claim).select("id"));
     if (!mine.length) throw new Lost();
   };
+  const save = (values: object) => change({ claim: null, step: "", ...values });
 
   let inr = 0;
-  const bills: Promise<unknown>[] = [], uploaded: string[] = [];
+  const bills: Promise<unknown>[] = [];
   const paid = (c: Cost) => {
     inr += c.inr;
     say(`  AI: ${c.what.replace(/ \(\d+ in.*/, "")}, ${c.service}, ${c.seconds ?? "?"} s, Rs ${c.inr.toFixed(2)}${c.note ? ` - ${c.note}` : ""}`);
     bills.push(ask("save the cost", () => db.from("cost_logs").insert({ owner_id: reel.owner_id, reel_id: reel.id, service: c.service, what: c.what, cost_inr: c.inr, seconds: c.seconds ?? null, note: c.note ?? "" }))
       .catch((e) => say(`The cost of ${c.what} (Rs ${c.inr.toFixed(2)}) could not be saved: ${e.message}`)));
   };
+  // A new name each time, so no phone shows an old version from its memory.
+  const v = claim.slice(0, 8), to = { "reel.mp4": `${folder}full-${v}.mp4`, "thumb.jpg": `${folder}thumb-${v}.jpg`, "before.mp4": `${folder}before.mp4`, "watch.mp4": "" };
+  to["watch.mp4"] = watchKey(to["reel.mp4"])!;
+  /** Each file is sent as soon as it is finished, while the rest is still being made. */
+  const sending = new Map<string, Promise<void>>();
+  let sent = 0, all = 0;
+  const send = (name: string) => {
+    const begun = sending.get(name);
+    if (begun) return begun;
+    const work = (async () => {
+      all += (await stat(file(name))).size;
+      await storage.put(to[name as keyof typeof to], await openAsBlob(file(name)), name.endsWith(".jpg") ? "image/jpeg" : "video/mp4", (n) => { sent += n; if (step === "saving") go("saving", sent / all); });
+    })();
+    // Waited for at the end. Until then a broken connection must not end the program.
+    work.catch(() => {}); sending.set(name, work);
+    return work;
+  };
   try {
     await fillFolder(reel, dir, stop.signal, (p) => go("files", p));
-    const done = await runChild({ job: reel.job, dir, music: reel.music_on }, id, stop.signal, { step: go, paid });
+    // From now on the page can say how long this takes. A video that cannot be opened is refused by the job, with a reason.
+    if (full) { seconds = await probe(file(`raw.${reel.raw_key!.split(".").at(-1)}`)).then((p) => p.duration, () => null); if (seconds) await change({ video_seconds: seconds }); }
+    const done = await runChild({ job: reel.job, dir, music: reel.music_on, early: true }, id, stop.signal, { step: go, paid, ready: (name) => { if (name in to) void send(name); } });
 
-    go("saving");
-    // A new name each time, so no phone shows an old version from its memory.
-    const v = claim.slice(0, 8), files: [name: string, key: string, type: string][] = [["reel.mp4", `${folder}reel-${v}.mp4`, "video/mp4"], ["thumb.jpg", `${folder}thumb-${v}.jpg`, "image/jpeg"], ...(full ? [["before.mp4", `${folder}before.mp4`, "video/mp4"] as [string, string, string]] : [])];
-    const all = (await Promise.all(files.map(([n]) => stat(file(n))))).reduce((n, s) => n + s.size, 0);
-    let sent = 0;
-    for (const [name, to, type] of files) { stop.signal.throwIfAborted(); uploaded.push(to); await storage.put(to, await openAsBlob(file(name)), type, (n) => go("saving", (sent += n) / all)); }
+    go("saving", all ? sent / all : 0);
+    await Promise.all((["watch.mp4", "thumb.jpg", "reel.mp4", ...(full ? ["before.mp4"] : [])]).map(send));
+    stop.signal.throwIfAborted();
     const state: State = JSON.parse(await readFile(file("state.json"), "utf8")), edit = JSON.parse(await readFile(file("edit.json"), "utf8"));
     await Promise.all(bills);
-    await save({ status: "done", progress: 100, error: "", finished_at: new Date(), reel_key: files[0][1], thumb_key: files[1][1], notes: done.notes, music_credit: done.credit,
-      video_seconds: done.seconds, work_seconds: Math.round((Date.now() - began) / 1000), ...(full && { state, edit, texts: state.words.map((w) => w.text), before_key: files[2][1] }) });
+    await save({ status: "done", progress: 100, error: "", finished_at: new Date(), reel_key: to["reel.mp4"], thumb_key: to["thumb.jpg"], notes: done.notes, music_credit: done.credit,
+      video_seconds: done.seconds, work_seconds: Math.round((Date.now() - began) / 1000), ...(full && { state, edit, texts: state.words.map((w) => w.text), before_key: to["before.mp4"] }) });
     say(`Done in ${Math.round((Date.now() - began) / 1000)} s (${listTimes(watch.all())}). AI cost of this run: Rs ${inr.toFixed(2)}.`);
   } catch (e) {
     over = true;
@@ -178,7 +196,7 @@ async function make(reel: Reel, stop: AbortController) {
 
   // The owner already has the reel, so nothing here may turn it into a failure.
   try {
-    for (const old of [reel.reel_key, reel.thumb_key]) if (old && !uploaded.includes(old)) await storage.remove(old);
+    for (const old of [reel.reel_key, watchKey(reel.reel_key), reel.thumb_key]) if (old) await storage.remove(old);
     if (!full) return;
     // Only needed when the folder on this computer gets lost.
     await keepCut(reel);
@@ -215,7 +233,7 @@ async function tidy() {
   });
   await clean("Cut video and pictures deleted, only the finished reel stays.", await ask("old cut videos", () => db.from("reels").select(some).is("files_deleted_at", null).in("status", ended).lt("submitted_at", before(days("CUT_RETENTION_DAYS", 30))).limit(100)), async (r) => {
     // Everything in its folder, so a picture that was uploaded and then not used goes too.
-    for (const k of await storage.list(folder(r))) if (k !== r.reel_key && k !== r.thumb_key) await storage.remove(k);
+    for (const k of await storage.list(folder(r))) if (![r.reel_key, watchKey(r.reel_key), r.thumb_key].includes(k)) await storage.remove(k);
     await rm(local(r.id), { recursive: true, force: true });
     await change(r, { raw_key: null, logo_key: null, cut_key: null, before_key: null, photo_keys: [], files_deleted_at: new Date() });
   });

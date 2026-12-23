@@ -73,14 +73,14 @@ function segmentFilter(k: Range, w: number, h: number, faces: FacePoint[], zoom:
 
 export async function render(o: {
   video: string; width: number; height: number; audio: Float32Array; keep: Range[];
-  faces: FacePoint[]; punch: number; loudness: number; tmp: string; output: string;
+  faces: FacePoint[]; punch: number; loudness: number; tmp: string; output: string; signal?: AbortSignal;
 }): Promise<{ gainDb: number }> {
   // Sound: join, measure, then one steady volume change plus a limiter for the peaks.
   const pcm = path.join(o.tmp, "joined.f32");
   const joined = joinAudio(o.audio, o.keep);
   await writeFile(pcm, Buffer.from(joined.buffer));
   const raw = ["-f", "f32le", "-ar", String(RATE), "-ac", "2", "-i", pcm];
-  const { stderr } = await ffmpeg([...raw, "-af", "loudnorm=print_format=json", "-f", "null", "-"]);
+  const { stderr } = await ffmpeg([...raw, "-af", "loudnorm=print_format=json", "-f", "null", "-"], undefined, o.signal);
   const measured = Number(/"input_i"\s*:\s*"([^"]+)"/.exec(stderr)?.[1]);
   const gainDb = Number.isFinite(measured) && measured > -65 ? clamp(o.loudness - measured, -30, 30) : 0;
 
@@ -108,6 +108,6 @@ export async function render(o: {
   await ffmpeg(["-i", o.video, ...raw, "-/filter_complex", script, "-map", "[v]", "-map", "[a1]",
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-profile:v", "high", "-colorspace", "bt709",
     "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-    "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-movflags", "+faststart", o.output]);
+    "-c:a", "aac", "-b:a", "192k", "-ar", String(RATE), "-movflags", "+faststart", o.output], undefined, o.signal);
   return { gainDb };
 }

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { amountsIn, moneyText, moneyWords, priceText } from "../../shared/money.ts";
 import { INR_PER_USD } from "../../shared/prices.ts";
 import { Edit, upgradePlan, type Analysis, type Plan } from "../../shared/plan.ts";
 import { NOT_WATCHED, PLEASE_CHECK, type Step } from "../../shared/reels.ts";
@@ -19,7 +20,7 @@ import { cutVideo, PRESETS } from "./cut.ts";
 import { findFaces, type FacePoint } from "./face.ts";
 import { FPS, probe } from "./ffmpeg.ts";
 import { geminiSettings, type Usage } from "./gemini.ts";
-import { measureGrade } from "./grade.ts";
+import { gradedVideo, measureGrade } from "./grade.ts";
 import { listenOnce, translateOnce } from "./listen.ts";
 import { mockAnalysis, mockEnglish, mockPlan } from "./mock.ts";
 import { listTimes, orBusy, Plain, stopwatch, TooBusy, type Cost, type Listener } from "./plain.ts";
@@ -93,7 +94,13 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
     const { duration: seconds, hasAudio } = await probe(input);
     if (!hasAudio) throw new Plain("This video has no sound. A reel needs a video in which someone speaks.");
     listener.step?.("listening", 0);
-    const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech, upright) => {
+    /** Faces and colours of the cut video. */
+    const looks = async (video: string, signal: AbortSignal) => {
+      const { width, height } = await probe(video), faces = await findFaces(video, width, height, 6, signal), grade = await measureGrade(video, faces, signal);
+      await gradedVideo(video, grade, undefined, signal);
+      return { faces, grade };
+    };
+    const cut = await cutVideo(input, path.join(dir, "cut"), PRESETS.normal, [], async (audio, chunks, speech, upright, early) => {
       console.log("1/5 Listening ...");
       const length = audio.length / 2 / 48000;
       const book = <T extends { costInr: number; fromCache: boolean }>(what: string, work: Promise<T>) => {
@@ -108,6 +115,11 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       const t = await words, hearing = await again, second = hearing?.text ?? "";
       const { words: heard, gone: hum } = onlyWords(t.words, speech, length);
       if (!heard.length) throw new Plain(NO_SPEECH);
+      const all = keepOf(length, speech, heard);
+      /** Something after the message is over: a sound that is not in the captions. */
+      const tailAfter = (last: number): Range[] => !keepAll && all.at(-1)!.start > last + 0.8 ? [{ start: last + 0.3, end: length }] : [];
+      // The cut starts now, while the AI services are still thinking. Only when a weak take goes as well, it is made again.
+      if (!o.wordsOnly) early({ ...t, words: heard, extraRemove: [...hum, ...tailAfter(Math.max(...heard.map((w) => w.end)))] });
 
       console.log("2/5 Writing the English captions ...");
       listener.step?.("languages", 0);
@@ -141,10 +153,8 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       console.log("3/5 Planning the edit ...");
       listener.step?.("planning", 0);
       // The planner sees the words as they will be after the pauses are gone.
-      const all = keepOf(length, speech, heard), last = Math.max(...spoken.map((w) => w.end));
+      const last = Math.max(...spoken.map((w) => w.end)), tail = tailAfter(last);
       for (const l of lines) if (!l.words.length && heard[l.from - 1].start < last) notes.push(`No caption at ${heard[l.from - 1].start.toFixed(1)} s of the original video, because no words could be made out there.`);
-      // Something after the message is over: a sound that is not in the captions.
-      const tail = !keepAll && all.at(-1)!.start > last + 0.8 ? [{ start: last + 0.3, end: length }] : [];
       if (tail.length) {
         notes.push(`Cut out: a sound at ${all.at(-1)!.start.toFixed(1)} s of the original video, after the last word.`);
         console.log(`${notes.at(-1)} Use --keep-all to bring it back.`);
@@ -189,18 +199,17 @@ export async function makeReel(input: string, dir: string, assetsDir: string, o:
       console.log("4/5 Cutting ...");
       listener.step?.("cutting", 0);
       return { ...t, words: heard, extraRemove: [...removedRanges(analysis, spoken, plan.removeWeakTakes), ...hum, ...tail] };
-    });
+    }, looks);
     if (!cut.transcript) throw new Plain(NO_SPEECH);
 
     // What was heard is cut first and gets its English after that, so no caption can fall into a pause that is gone.
-    const words = placeWords(lines, cut.words as Heard[]), order = words.map((w) => w.id);
+    const placed = placeWords(lines, cut.words as Heard[]), money = moneyWords(placed.map((w) => w.text)), words = placed.map((w, i) => ({ ...w, text: money[i] })), order = words.map((w) => w.id);
     const keep = cut.report.kept.map((k) => ({ start: k.start, end: k.end }));
     let at = 0; const joins = keep.slice(0, -1).map((k) => at += k.end - k.start);
-    const small = await probe(cut.output);
-    const faces = await findFaces(cut.output, small.width, small.height, 6);
+    const { faces, grade } = cut.after!;
     const state: State = { name, input: path.basename(input), assets: path.relative(root, assetsDir), mock, frames: cut.frames, joins, words,
       productVisible: afterCut(analysis.productVisible, keep), faces, photos: assets.photos.map((p) => path.relative(root, p)), logo: assets.logo && path.relative(root, assets.logo), notes: [...notes, ...analysis.concerns] };
-    const edit: Edit = { plan: renumber(plan, order), grade: await measureGrade(cut.output, faces),
+    const edit: Edit = { plan: renumber(plan, order), grade,
       music: { on: o.music ?? true, file: assets.music ? path.relative(root, assets.music) : "", startSeconds: 0, underSpeech: -34, endCard: -21 }, effects: { on: true, volume: 1 } };
     await saveJson(path.join(dir, "state.json"), state);
     await saveJson(path.join(dir, "edit.json"), edit);
@@ -279,9 +288,16 @@ export async function finishReel(dir: string, o: Pick<Options, "stills" | "fit" 
   if (!e.success) throw new Error(`edit.json: ${z.prettifyError(e.error)}`);
   const texts = readWords(await readFile(path.join(dir, "words.txt"), "utf8"), state.words.length);
   const words = state.words.map((w, i) => ({ ...w, text: texts[i] }));
-  const brand = await readBrand(path.join(root, state.assets));
+  // The files keep what the owner typed. Only here it gets the Indian form.
+  const typed = await readBrand(path.join(root, state.assets)), brand = { ...typed, price: priceText(typed.price), offer: moneyText(typed.offer) };
   const { notes } = await renderReel({ root, dir, state, edit: e.data, words, brand, stills: o.stills, fit: o.fit, listener: o.listener });
-  return { notes: [...state.notes ?? [], ...notes] };
+  return { notes: [...state.notes ?? [], ...otherPrice(brand.price, words.map((w) => w.text).join(" ")), ...notes] };
+}
+/** Compared anew each time, so the remark goes as soon as the owner has corrected the price or the captions. */
+export function otherPrice(price: string, said: string): string[] {
+  const typed = amountsIn(price), spoken = [...new Set(amountsIn(said))];
+  if (!typed.length || !spoken.length || spoken.some((n) => typed.includes(n))) return [];
+  return [`${PLEASE_CHECK}you typed the price ${price}, but in the video ${spoken.map((n) => moneyText(`₹${n}`)).join(" and ")} is said.`];
 }
 
 async function main() {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Details, endingOf, FULL, percent, RERENDER, STEPS } from "../reels.ts";
+import { about, Details, endingOf, FULL, guess, jobSeconds, percent, RERENDER, STEPS, watchKey } from "../reels.ts";
 import { EDITOR_ONLY, vercelProblems, WEB_NAMES } from "../settings.ts";
 import { openStorage, PART_BYTES, partsOf, readParts } from "../storage.ts";
 
@@ -24,6 +24,11 @@ test("a download link gives the file a harmless name", async () => {
   assert.equal(url.searchParams.get("response-content-disposition"), 'attachment; filename="x-evil-1-.mp4"');
 });
 
+test("the light version lies next to the full one, and older reels have none", () => {
+  assert.equal(watchKey("me/reels/1/full-ab12cd34.mp4"), "me/reels/1/watch-ab12cd34.mp4");
+  assert.equal(watchKey("me/reels/1/reel-ab12cd34.mp4"), null); assert.equal(watchKey(null), null);
+});
+
 test("large files are cut into parts, and the answer about arrived parts is read", () => {
   assert.equal(partsOf(1), 1); assert.equal(partsOf(PART_BYTES), 1); assert.equal(partsOf(PART_BYTES + 1), 2);
   assert.deepEqual(readParts("<R><Part><PartNumber>2</PartNumber><ETag>&quot;abc&quot;</ETag><Size>10</Size></Part></R>"), [{ n: 2, etag: '"abc"', bytes: 10 }]);
@@ -36,11 +41,21 @@ test("videos from phones are accepted, other files are not", () => {
 });
 
 test("the progress goes from 0 to 100 without jumping back", () => {
-  for (const [job, steps] of [["full", FULL], ["rerender", RERENDER]] as const) {
-    const all = steps.flatMap((s) => [percent(s, 0, job), percent(s, 0.5, job), percent(s, 1, job)]);
+  for (const [job, steps] of [["full", FULL], ["rerender", RERENDER]] as const) for (const video of [null, 12, 33, 180]) {
+    const all = steps.flatMap((s) => [percent(s, 0, job, video), percent(s, 0.5, job, video), percent(s, 1, job, video)]);
     assert.equal(all[0], 0); assert.equal(all.at(-1), 100); assert.deepEqual(all, [...all].sort((a, b) => a - b));
   }
   assert.equal(FULL.length, Object.keys(STEPS).length);
+});
+
+test("the expected time grows with the video, and is said in plain words", () => {
+  assert.ok(jobSeconds("full", 60) > jobSeconds("full", 30)); assert.equal(jobSeconds("full"), jobSeconds("full", 30)); assert.ok(jobSeconds("rerender", 30) < jobSeconds("full", 30));
+  assert.deepEqual([3, 12, 41, 60, 89, 100, 290].map(about), ["a few seconds", "about 20 seconds", "about 50 seconds", "about 1 minute", "about 1 minute", "about 2 minutes", "about 5 minutes"]);
+});
+
+test("a step that cannot say how far it is still moves, and never claims to be finished", () => {
+  const all = [0, 2, 5, 10, 11, 20, 60, 600].map((s) => guess(s, 10));
+  assert.equal(all[0], 0); assert.deepEqual(all, [...all].sort((a, b) => a - b)); assert.ok(all.every((k) => k < 1)); assert.equal(guess(10, 10), 0.85);
 });
 
 test("details stay exactly as typed, only spaces at the ends go", () => {

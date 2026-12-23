@@ -11,8 +11,8 @@ const W = 90, H = 160;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Measure the video and propose small corrections. Skin decides the brightness, not the background. */
-export async function measureGrade(video: string, faces: FacePoint[]): Promise<Grade> {
-  const { stdout: b } = await ffmpeg(["-i", video, "-vf", `fps=1,scale=${W}:${H}:in_color_matrix=bt709,format=rgb24`, "-f", "rawvideo", "-"]);
+export async function measureGrade(video: string, faces: FacePoint[], signal?: AbortSignal): Promise<Grade> {
+  const { stdout: b } = await ffmpeg(["-i", video, "-vf", `fps=1,scale=${W}:${H}:in_color_matrix=bt709,format=rgb24`, "-f", "rawvideo", "-"], undefined, signal);
   const frames = Math.floor(b.length / (W * H * 3));
   const skin: number[] = [], all: number[] = [];
   let r = 0, blue = 0, neutral = 0;
@@ -50,19 +50,19 @@ export function gradeFilter(g: Grade): string {
     `scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format=yuv420p,eq=saturation=${g.saturation}`;
 }
 
-/** Puts the corrected video at `output`. It is also kept next to the cut video as graded-<code>.mp4, and used again
- *  until the cut video or the colours change. `again` is true when the kept one was used. */
-export async function gradedVideo(cut: string, g: Grade, output: string): Promise<{ name: string; again: boolean }> {
+/** Keeps the corrected video next to the cut video as graded-<code>.mp4, and uses it again until the cut video or the colours change.
+ *  A copy of it goes to `output`. `again` is true when the kept one was used. */
+export async function gradedVideo(cut: string, g: Grade, output?: string, signal?: AbortSignal): Promise<{ name: string; again: boolean }> {
   const how = [...(g.on ? ["-vf", gradeFilter(g)] : []), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "13",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
   const dir = path.dirname(cut), name = `graded-${hash(await readFile(cut), ...how)}.mp4`, kept = path.join(dir, name), again = existsSync(kept);
   if (!again) {
     // Finished under another name first, so a stopped run never leaves half a video behind.
     const part = path.join(dir, `part-${name}`);
-    try { await ffmpeg(["-i", cut, ...how, part]); await rename(part, kept); } finally { await rm(part, { force: true }); }
+    try { await ffmpeg(["-i", cut, ...how, part], undefined, signal); await rename(part, kept); } finally { await rm(part, { force: true }); }
     for (const f of await readdir(dir)) if (/^graded-[0-9a-f]{24}\.mp4$/.test(f) && f !== name) await rm(path.join(dir, f));
   }
-  await copyFile(kept, output, constants.COPYFILE_FICLONE);
+  if (output) await copyFile(kept, output, constants.COPYFILE_FICLONE);
   return { name, again };
 }
 

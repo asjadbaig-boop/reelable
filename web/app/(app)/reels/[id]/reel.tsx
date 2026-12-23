@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { button, card, cx, Notice, Spinner } from "@/components/ui.tsx";
 import { retryReel } from "@/lib/actions.ts";
 import type { Progress, ReelView } from "@/lib/view.ts";
+import { costText } from "../../../../../shared/money.ts";
 import { PLEASE_CHECK } from "../../../../../shared/reels.ts";
 import { Fixes } from "./fixes.tsx";
 import { Player, type PlayerHandle } from "./player.tsx";
@@ -52,7 +53,7 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
     <div className="mt-2 grid items-start gap-5 md:grid-cols-[340px_minmax(0,1fr)] md:grid-rows-[auto_auto_1fr] md:gap-x-10">
       <header className={right}>
         <h1 className="text-2xl md:text-3xl">{r.title}</h1>
-        <p className="mt-1 text-soft">{r.when}{r.seconds ? ` · ${Math.round(r.seconds)} seconds` : ""}{r.made && live.status === "done" ? ` · made in ${r.made < 90 ? `${r.made} s` : `${Math.round(r.made / 60)} min`}` : ""}</p>
+        <p className="mt-1 text-soft">{r.when}{r.seconds && r.version && !working ? ` · ${Math.round(r.seconds)} seconds` : ""}{r.made && live.status === "done" ? ` · made in ${r.made < 90 ? `${r.made} s` : `${Math.round(r.made / 60)} min`}` : ""}</p>
       </header>
 
       <div ref={status} className={cx("grid scroll-mt-24 gap-4 empty:hidden", right)}>
@@ -75,7 +76,7 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
       {r.video ? (
         <div className="mx-auto grid w-full max-w-[340px] gap-4 md:sticky md:top-24 md:col-start-1 md:row-span-3 md:row-start-1">
           <Player key={r.version} ref={player} video={r.video} before={r.before} poster={r.poster} title={r.title} />
-          {r.download && <Share key={`share ${r.version}`} video={r.video} download={r.download} name={r.fileName} />}
+          {r.full && r.download && <Share key={`share ${r.version}`} video={r.full} download={r.download} name={r.fileName} />}
         </div>
       ) : <div className="hidden aspect-[9/16] w-full place-items-center rounded-3xl border border-line bg-line/60 text-field md:col-start-1 md:row-span-3 md:row-start-1 md:grid"><Film aria-hidden className="size-12" strokeWidth={1.5} /></div>}
 
@@ -90,12 +91,12 @@ export function ReelPage({ reel: r }: { reel: ReelView }) {
         {r.why && <p className="text-[15px] text-soft">{r.why}</p>}
         {r.costs.length > 0 && (
           <details className={cx(card, "px-5 py-1")}>
-            <summary className="flex min-h-12 items-center justify-between font-title font-semibold"><span>AI cost of this reel</span><span className="font-sans tabular-nums">₹{r.costs.reduce((n, c) => n + c.inr, 0).toFixed(2)}</span></summary>
+            <summary className="flex min-h-12 items-center justify-between font-title font-semibold"><span>AI cost of this reel</span><span className="font-sans tabular-nums">{costText(r.costs.reduce((n, c) => n + c.inr, 0))}</span></summary>
             <ul className="grid gap-3 pb-4 text-[15px]">
               {r.costs.map((c, i) => (
                 <li key={i} className="flex justify-between gap-4">
                   <span className="min-w-0"><span className="block">{c.what}</span><span className="block text-sm text-soft">{c.note && !c.inr ? `${c.who} ${c.note}` : `${c.who}${c.seconds === null ? "" : `, ${Math.round(c.seconds)} s`}${c.note && `. ${c.note}`}`}</span></span>
-                  <span className="shrink-0 tabular-nums">₹{c.inr.toFixed(2)}</span>
+                  <span className="shrink-0 tabular-nums">{costText(c.inr)}</span>
                 </li>))}
             </ul>
           </details>)}

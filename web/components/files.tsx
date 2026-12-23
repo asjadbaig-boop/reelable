@@ -2,6 +2,7 @@
 import { Check, RotateCcw, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { uploads, type Upload } from "@/lib/draft.ts";
+import { about } from "../../shared/reels.ts";
 import { Bar, cx } from "./ui.tsx";
 
 /** A place to tap or to drop files on. It is a real file field, so the phone offers camera, photos and files. */
@@ -20,14 +21,14 @@ export function Picker({ id, accept, multiple, onFiles, invalid, className, chil
 const megabytes = (n: number) => n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 const REMOVE = "grid size-11 shrink-0 place-items-center rounded-full";
 
-/** One chosen file: what it is, how far the upload is, and a way out. */
-export function FileCard({ upload: u, icon, picture, tile }: { upload: Upload; icon: ReactNode; picture?: boolean; tile?: boolean }) {
+/** One chosen file: what it is, how far the upload is, and a way out. `left`: seconds until everything has arrived. */
+export function FileCard({ upload: u, icon, picture, tile, left = null }: { upload: Upload; icon: ReactNode; picture?: boolean; tile?: boolean; left?: number | null }) {
   const [blind, setBlind] = useState(false), part = Math.floor(u.sent / u.size * 100);
   // Not every browser can show a HEIC photo or an iPhone video. Then there is an icon.
   const preview = blind ? <span className="grid size-full place-items-center text-soft">{icon}</span>
     : picture ? <img src={u.preview} alt={u.name} onError={() => setBlind(true)} className={cx("size-full", u.kind === "photo" ? "object-cover" : "object-contain p-1")} />
       : <video src={`${u.preview}#t=0.5`} muted playsInline preload="metadata" aria-label={u.name} onError={() => setBlind(true)} className="size-full object-cover" />;
-  const again = <button type="button" onClick={() => uploads.again(u.id)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent"><RotateCcw aria-hidden className="size-4" />Continue</button>;
+  const again = <button type="button" onClick={() => uploads.again(u.id)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent"><RotateCcw aria-hidden className="size-4" />Retry</button>;
   if (tile) return (
     <div className="relative aspect-square overflow-hidden rounded-2xl border border-line bg-paper">
       {preview}
@@ -43,7 +44,7 @@ export function FileCard({ upload: u, icon, picture, tile }: { upload: Upload; i
         <div className="grid min-w-0 grow gap-1.5">
           <p className="truncate text-[15px] font-medium">{u.name}</p>
           {u.state === "done" ? <p className="flex items-center gap-1.5 text-sm font-medium text-good"><Check aria-hidden className="size-4" />Uploaded, {megabytes(u.size)}</p>
-            : <><Bar value={part} label={`Upload of ${u.name}`} /><p className="text-sm text-soft tabular-nums">{megabytes(u.sent)} of {megabytes(u.size)}</p></>}
+            : <><Bar value={part} label={`Upload of ${u.name}`} /><p className="text-sm text-soft tabular-nums">{megabytes(u.sent)} of {megabytes(u.size)}{u.state === "sending" && left !== null && `, ${about(left)} left`}</p></>}
         </div>
         <button type="button" onClick={() => uploads.drop(u.id)} aria-label={`Remove ${u.name}`} className={cx(REMOVE, "text-soft hover:bg-paper hover:text-ink")}><X aria-hidden className="size-5" /></button>
       </div>

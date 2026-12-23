@@ -15,28 +15,41 @@ export const TEMPLATES = [
   { id: "shop_intro", name: "Shop intro", about: "Calm, logo and address", ready: false },
 ] as const;
 
-/** Every step with its share of the progress bar and its usual time in seconds, measured with a 30 second clip. */
+/** Every step with its usual time: `seconds`, and `each` more for every second of the video. Measured on the owner's Mac, see "How long it takes" in PROJECT.md. */
 export const STEPS = {
-  files: { label: "Getting your files", from: 0, to: 4, seconds: 5 },
-  listening: { label: "Listening to every word", from: 4, to: 16, seconds: 11 },
+  files: { label: "Getting your files", seconds: 3, each: 0.25 },
+  listening: { label: "Listening to every word", seconds: 4, each: 0.27 },
   // An older name, which a worker that is already running still knows.
-  languages: { label: "Writing the English captions", from: 16, to: 26, seconds: 9 },
-  watching: { label: "Watching the video", from: 26, to: 44, seconds: 20 },
-  planning: { label: "Planning the edit", from: 44, to: 54, seconds: 11 },
-  cutting: { label: "Cutting out the pauses", from: 54, to: 63, seconds: 8 },
-  drawing: { label: "Drawing captions and graphics", from: 63, to: 92, seconds: 35 },
-  saving: { label: "Saving your reel", from: 92, to: 100, seconds: 10 },
+  languages: { label: "Writing the English captions", seconds: 5, each: 0.1 },
+  watching: { label: "Watching the video", seconds: 5, each: 0 },
+  planning: { label: "Planning the edit", seconds: 9, each: 0 },
+  cutting: { label: "Cutting out the pauses", seconds: 2, each: 0.07 },
+  drawing: { label: "Drawing captions and graphics", seconds: 6, each: 1.3 },
+  saving: { label: "Saving your reel", seconds: 5, each: 0.15 },
 } as const;
 export type Step = keyof typeof STEPS;
 /** The steps of a new reel, and of a free re-render after corrections. */
 export const FULL: Step[] = ["files", "listening", "languages", "watching", "planning", "cutting", "drawing", "saving"];
 export const RERENDER: Step[] = ["files", "drawing", "saving"];
-/** Overall progress in percent. `part` is how much of this step is done, from 0 to 1. */
-export function percent(step: Step, part: number, job: "full" | "rerender"): number {
-  const { from, to } = STEPS[step], k = Math.min(1, Math.max(0, part));
-  if (job === "full") return Math.round(from + (to - from) * k);
-  const [a, b] = step === "files" ? [0, 10] : step === "drawing" ? [10, 80] : [80, 100];
-  return Math.round(a + (b - a) * k);
+type Job = "full" | "rerender";
+/** Used as long as nobody knows how long the video is. */
+const USUAL_VIDEO = 30;
+/** Usual time of one step, or of a whole job, for a video of so many seconds. */
+export const stepSeconds = (step: Step, video?: number | null) => STEPS[step].seconds + STEPS[step].each * (video || USUAL_VIDEO);
+export const jobSeconds = (job: Job, video?: number | null) => (job === "full" ? FULL : RERENDER).reduce((n, s) => n + stepSeconds(s, video), 0);
+/** Overall progress in percent, so that the bar moves evenly. `part` is how much of this step is done, from 0 to 1. */
+export function percent(step: Step, part: number, job: Job, video?: number | null): number {
+  const steps = job === "full" ? FULL : RERENDER, before = steps.slice(0, Math.max(0, steps.indexOf(step))).reduce((n, s) => n + stepSeconds(s, video), 0);
+  return Math.round((before + stepSeconds(step, video) * Math.min(1, Math.max(0, part))) / jobSeconds(job, video) * 100);
+}
+/** How much of a step is probably done after so many seconds, when the step cannot say it. It slows down near the end and never says "finished". */
+export const guess = (seconds: number, usual: number) => { const k = seconds / usual; return k < 1 ? k * 0.85 : 1 - 0.15 / k; };
+/** "about 40 seconds", "about 2 minutes". Never exact, because nobody can promise that. */
+export function about(seconds: number): string {
+  if (seconds < 8) return "a few seconds";
+  if (seconds < 55) return `about ${Math.ceil(seconds / 10) * 10} seconds`;
+  const n = Math.max(1, Math.round(seconds / 60));
+  return `about ${n} minute${n === 1 ? "" : "s"}`;
 }
 
 const VIDEO = { mp4: "video/mp4", mov: "video/quicktime", m4v: "video/x-m4v" };
@@ -50,6 +63,9 @@ export function endingOf(kind: keyof typeof KINDS, name: string, type: string): 
   return end in known ? end : Object.keys(known).find((k) => known[k] === type.toLowerCase()) ?? null;
 }
 export const typeOf = (ending: string): string => ({ ...VIDEO, ...PICTURE } as Record<string, string>)[ending] ?? "application/octet-stream";
+
+/** Next to a finished reel ".../full-<code>.mp4" lies ".../watch-<code>.mp4", a light version for watching. Reels made before 2026-12-24 have no light one. */
+export const watchKey = (reelKey: string | null): string | null => reelKey && /\/full-[^/]+$/.test(reelKey) ? reelKey.replace(/\/full-([^/]+)$/, "/watch-$1") : null;
 
 /** Notes that start like this must be seen: the page shows them openly, above everything else. */
 export const PLEASE_CHECK = "Please check: ";

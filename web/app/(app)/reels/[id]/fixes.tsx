@@ -4,11 +4,15 @@ import { useMemo, useState, useTransition } from "react";
 import { button, card, cx, Field, input, Notice, Spinner } from "@/components/ui.tsx";
 import { fixReel } from "@/lib/actions.ts";
 import type { ReelView } from "@/lib/view.ts";
+import { moneyText, priceText } from "../../../../../shared/money.ts";
 import { makePages } from "../../../../../shared/pages.ts";
 import { LIMITS, type CaptionWord, type Details } from "../../../../../shared/reels.ts";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const FIELDS = [["price", "Price", 40], ["offer", "Offer", 80], ["businessName", "Business name", 80], ["phone", "Phone", 40]] as const;
+
+/** What an amount will look like, when that is not what was typed. */
+const shown = (field: string, typed: string) => { const text = field === "price" ? priceText(typed) : field === "offer" ? moneyText(typed) : typed.trim(); return text === typed.trim() ? undefined : `Shown as ${text}`; };
 
 export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionWord[]; onPlay: (from: number, to: number) => void }) {
   const [texts, setTexts] = useState(() => words.map((w) => w.text)), [details, setDetails] = useState<Details>(reel.details), [error, setError] = useState(""), [saving, start] = useTransition();
@@ -28,9 +32,9 @@ export function Fixes({ reel, words, onPlay }: { reel: ReelView; words: CaptionW
 
       <div className="grid gap-4 sm:grid-cols-2">
         {FIELDS.map(([k, label, most]) => (
-          <Field key={k} id={`fix-${k}`} label={label}><input id={`fix-${k}`} value={details[k]} maxLength={most} autoComplete="off" inputMode={k === "phone" ? "tel" : undefined} onChange={(e) => setDetails({ ...details, [k]: e.target.value })} className={input} /></Field>))}
+          <Field key={k} id={`fix-${k}`} label={label} hint={shown(k, details[k])}><input id={`fix-${k}`} value={details[k]} maxLength={most} autoComplete="off" inputMode={k === "phone" ? "tel" : undefined} onChange={(e) => setDetails({ ...details, [k]: e.target.value })} className={input} /></Field>))}
       </div>
-      <p className="-mt-3 text-sm text-soft">Shown exactly as you type it. An empty field is hidden in the reel.</p>
+      <p className="-mt-3 text-sm text-soft">Shown just as you type it, only amounts get the Indian form. An empty field is hidden in the reel.</p>
 
       <div className="grid gap-3">
         <div><h3 className="text-base">Captions</h3><p className="mt-0.5 text-sm text-soft">In English, also where you spoke another language. Tap a word to change it. An empty word is hidden.</p></div>
